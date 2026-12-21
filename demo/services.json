@@ -1,0 +1,2883 @@
+[
+  {
+    "id": "orders",
+    "name": "Order Service",
+    "type": "service",
+    "external": false,
+    "server": "checkout-01",
+    "folder": "/apps/checkout/orders",
+    "documentation": "https://docs.example/orders",
+    "description": "Accepts orders, checks stock, requests payment and sends confirmed orders to delivery.",
+    "connectors": [
+      {
+        "id": "c0",
+        "name": "Charge",
+        "address": "https://payments.example/api/charge/",
+        "role": "client",
+        "direction": "out",
+        "data": "PaymentRequest"
+      },
+      {
+        "id": "c1",
+        "name": "Dispatch",
+        "address": "amqp://events.example/orders.created",
+        "role": "client",
+        "direction": "out",
+        "data": "OrderCreated"
+      },
+      {
+        "id": "c2",
+        "name": "Stock files",
+        "address": "/exchange/stock/",
+        "role": "listener",
+        "direction": "in",
+        "masks": [
+          "stock-*.csv",
+          "restock-??.xml"
+        ]
+      },
+      {
+        "id": "c3",
+        "name": "Orders API",
+        "address": "https://orders.example/api/",
+        "role": "listener",
+        "direction": "in"
+      },
+      {
+        "id": "c4",
+        "name": "Export",
+        "address": "/drop/orders/",
+        "role": "client",
+        "direction": "out",
+        "masks": [
+          "orders-*.xml",
+          "daily-*.csv"
+        ]
+      },
+      {
+        "id": "c5",
+        "name": "Legacy API",
+        "address": "https://legacy.example/v1/",
+        "role": "client",
+        "direction": "out"
+      },
+      {
+        "id": "c6",
+        "name": "Audit stream",
+        "address": "amqp://events.example/audit",
+        "role": "listener",
+        "direction": "in"
+      },
+      {
+        "id": "c7",
+        "name": "Status",
+        "address": "https://status.example/api/check/",
+        "role": "client",
+        "direction": "out"
+      }
+    ],
+    "subsystem": "Checkout"
+  },
+  {
+    "id": "gateway",
+    "name": "API Gateway",
+    "type": "service",
+    "external": false,
+    "server": "checkout-01",
+    "folder": "/apps/checkout/gateway",
+    "documentation": "https://docs.example/gateway",
+    "description": "Handles api gateway operations for the checkout domain.",
+    "connectors": [
+      {
+        "id": "c0",
+        "name": "Orders route",
+        "address": "https://orders.example/api/list/",
+        "role": "client",
+        "direction": "out"
+      },
+      {
+        "id": "c1",
+        "name": "Orders",
+        "address": "https://shop.example/orders/",
+        "role": "proxy",
+        "direction": "in",
+        "forwardTo": [
+          "c0"
+        ]
+      }
+    ],
+    "subsystem": "Checkout"
+  },
+  {
+    "id": "web-store",
+    "name": "Web Store",
+    "type": "service",
+    "external": false,
+    "server": "checkout-01",
+    "folder": "/apps/checkout/web-store",
+    "documentation": "https://docs.example/web-store",
+    "description": "Handles web store operations for the checkout domain.",
+    "connectors": [
+      {
+        "id": "c0",
+        "name": "List orders",
+        "address": "https://shop.example/orders/list/",
+        "role": "client",
+        "direction": "out"
+      },
+      {
+        "id": "c1",
+        "name": "Live cart",
+        "address": "wss://cart.example/live",
+        "role": "client",
+        "direction": "both"
+      },
+      {
+        "id": "c2",
+        "name": "Mobile Store",
+        "address": "https://web-store.example/api/mobile-store/",
+        "role": "listener",
+        "direction": "in"
+      },
+      {
+        "id": "c3",
+        "name": "Cart Service",
+        "address": "https://web-store.example/api/cart-service/",
+        "role": "listener",
+        "direction": "in"
+      },
+      {
+        "id": "c4",
+        "name": "Checkout Flow",
+        "address": "https://web-store.example/api/checkout-flow/",
+        "role": "listener",
+        "direction": "in"
+      },
+      {
+        "id": "c5",
+        "name": "Order History",
+        "address": "https://web-store.example/api/order-history/",
+        "role": "listener",
+        "direction": "in"
+      },
+      {
+        "id": "c6",
+        "name": "Order Archive",
+        "address": "https://web-store.example/api/order-archive/",
+        "role": "listener",
+        "direction": "in"
+      },
+      {
+        "id": "c7",
+        "name": "Returns Portal",
+        "address": "https://web-store.example/api/returns-portal/",
+        "role": "listener",
+        "direction": "in"
+      },
+      {
+        "id": "c8",
+        "name": "Cancellation Worker",
+        "address": "https://web-store.example/api/cancellation-worker/",
+        "role": "listener",
+        "direction": "in"
+      },
+      {
+        "id": "c9",
+        "name": "catalog-service",
+        "address": "amqp://bus.example/web-store.catalog-service",
+        "role": "client",
+        "direction": "out"
+      },
+      {
+        "id": "c10",
+        "name": "identity-service",
+        "address": "amqp://bus.example/web-store.identity-service",
+        "role": "client",
+        "direction": "out"
+      }
+    ],
+    "subsystem": "Checkout"
+  },
+  {
+    "id": "mobile-store",
+    "name": "Mobile Store",
+    "type": "service",
+    "external": false,
+    "server": "checkout-02",
+    "folder": "/apps/checkout/mobile-store",
+    "documentation": "https://docs.example/mobile-store",
+    "description": "Handles mobile store operations for the checkout domain.",
+    "connectors": [
+      {
+        "id": "c0",
+        "name": "Old endpoint",
+        "address": "",
+        "role": "client",
+        "direction": "out"
+      },
+      {
+        "id": "c1",
+        "name": "Web Store",
+        "address": "https://web-store.example/api/mobile-store/sync/",
+        "role": "client",
+        "direction": "out"
+      }
+    ],
+    "subsystem": "Checkout"
+  },
+  {
+    "id": "cart-service",
+    "name": "Cart Service",
+    "type": "service",
+    "external": false,
+    "server": "checkout-02",
+    "folder": "/apps/checkout/cart-service",
+    "documentation": "https://docs.example/cart-service",
+    "description": "Handles cart service operations for the checkout domain.",
+    "connectors": [
+      {
+        "id": "c0",
+        "name": "Live cart",
+        "address": "wss://cart.example/live",
+        "role": "listener",
+        "direction": "both"
+      },
+      {
+        "id": "c1",
+        "name": "Web Store",
+        "address": "https://web-store.example/api/cart-service/sync/",
+        "role": "client",
+        "direction": "out"
+      },
+      {
+        "id": "c2",
+        "name": "stock-reservation",
+        "address": "amqp://bus.example/stock-reservation.cart-service",
+        "role": "listener",
+        "direction": "in"
+      }
+    ],
+    "subsystem": "Checkout"
+  },
+  {
+    "id": "checkout-flow",
+    "name": "Checkout Flow",
+    "type": "service",
+    "external": false,
+    "server": "checkout-02",
+    "folder": "/apps/checkout/checkout-flow",
+    "documentation": "https://docs.example/checkout-flow",
+    "description": "Handles checkout flow operations for the checkout domain.",
+    "connectors": [
+      {
+        "id": "c0",
+        "name": "Web Store",
+        "address": "https://web-store.example/api/checkout-flow/sync/",
+        "role": "client",
+        "direction": "out"
+      }
+    ],
+    "subsystem": "Checkout"
+  },
+  {
+    "id": "order-history",
+    "name": "Order History",
+    "type": "service",
+    "external": false,
+    "server": "checkout-03",
+    "folder": "/apps/checkout/order-history",
+    "documentation": "https://docs.example/order-history",
+    "description": "Handles order history operations for the checkout domain.",
+    "connectors": [
+      {
+        "id": "c0",
+        "name": "Web Store",
+        "address": "https://web-store.example/api/order-history/sync/",
+        "role": "client",
+        "direction": "out"
+      },
+      {
+        "id": "c1",
+        "name": "notification-hub",
+        "address": "amqp://bus.example/order-history.notification-hub",
+        "role": "client",
+        "direction": "out"
+      }
+    ],
+    "subsystem": "Checkout"
+  },
+  {
+    "id": "order-archive",
+    "name": "Order Archive",
+    "type": "service",
+    "external": false,
+    "server": "checkout-03",
+    "folder": "/apps/checkout/order-archive",
+    "documentation": "https://docs.example/order-archive",
+    "description": "Handles order archive operations for the checkout domain.",
+    "connectors": [
+      {
+        "id": "c0",
+        "name": "Web Store",
+        "address": "https://web-store.example/api/order-archive/sync/",
+        "role": "client",
+        "direction": "out"
+      }
+    ],
+    "subsystem": "Checkout"
+  },
+  {
+    "id": "returns-portal",
+    "name": "Returns Portal",
+    "type": "service",
+    "external": false,
+    "server": "checkout-03",
+    "folder": "/apps/checkout/returns-portal",
+    "documentation": "https://docs.example/returns-portal",
+    "description": "Handles returns portal operations for the checkout domain.",
+    "connectors": [
+      {
+        "id": "c0",
+        "name": "Web Store",
+        "address": "https://web-store.example/api/returns-portal/sync/",
+        "role": "client",
+        "direction": "out"
+      }
+    ],
+    "subsystem": "Checkout"
+  },
+  {
+    "id": "cancellation-worker",
+    "name": "Cancellation Worker",
+    "type": "process",
+    "external": false,
+    "server": "checkout-04",
+    "folder": "/apps/checkout/cancellation-worker",
+    "documentation": "https://docs.example/cancellation-worker",
+    "description": "Handles cancellation worker operations for the checkout domain.",
+    "connectors": [
+      {
+        "id": "c0",
+        "name": "Web Store",
+        "address": "https://web-store.example/api/cancellation-worker/sync/",
+        "role": "client",
+        "direction": "out"
+      }
+    ],
+    "subsystem": "Checkout"
+  },
+  {
+    "id": "payments",
+    "name": "Payment Service",
+    "type": "service",
+    "external": false,
+    "server": "finance-01",
+    "folder": "/apps/finance/payments",
+    "documentation": "https://docs.example/payments",
+    "description": "Handles payment service operations for the finance domain.",
+    "connectors": [
+      {
+        "id": "c0",
+        "name": "Authorize",
+        "address": "https://payments.example/api/",
+        "role": "listener",
+        "direction": "in",
+        "data": "PaymentRequest"
+      },
+      {
+        "id": "c1",
+        "name": "Card API",
+        "address": "https://card-processor.example/api/",
+        "role": "client",
+        "direction": "out"
+      },
+      {
+        "id": "c2",
+        "name": "Ledger",
+        "address": "postgresql://ledger.example:5432/book",
+        "role": "client",
+        "direction": "out"
+      }
+    ],
+    "subsystem": "Finance"
+  },
+  {
+    "id": "card-processor",
+    "name": "Card Processor",
+    "type": "service",
+    "external": true,
+    "server": "partner.example",
+    "folder": "",
+    "documentation": "https://docs.example/card-processor",
+    "description": "Handles card processor operations for the finance domain.",
+    "connectors": [
+      {
+        "id": "c0",
+        "name": "Process card",
+        "address": "https://card-processor.example/api/",
+        "role": "listener",
+        "direction": "in"
+      },
+      {
+        "id": "c1",
+        "name": "Bank Adapter",
+        "address": "https://card-processor.example/api/bank-adapter/",
+        "role": "listener",
+        "direction": "in"
+      },
+      {
+        "id": "c2",
+        "name": "Refund Worker",
+        "address": "https://card-processor.example/api/refund-worker/",
+        "role": "listener",
+        "direction": "in"
+      },
+      {
+        "id": "c3",
+        "name": "Fraud Detection",
+        "address": "https://card-processor.example/api/fraud-detection/",
+        "role": "listener",
+        "direction": "in"
+      },
+      {
+        "id": "c4",
+        "name": "Tax Engine",
+        "address": "https://card-processor.example/api/tax-engine/",
+        "role": "listener",
+        "direction": "in"
+      },
+      {
+        "id": "c5",
+        "name": "Invoice Service",
+        "address": "https://card-processor.example/api/invoice-service/",
+        "role": "listener",
+        "direction": "in"
+      },
+      {
+        "id": "c6",
+        "name": "Ledger Export",
+        "address": "https://card-processor.example/api/ledger-export/",
+        "role": "listener",
+        "direction": "in"
+      },
+      {
+        "id": "c7",
+        "name": "Settlement Worker",
+        "address": "https://card-processor.example/api/settlement-worker/",
+        "role": "listener",
+        "direction": "in"
+      },
+      {
+        "id": "c8",
+        "name": "Credit Balance",
+        "address": "https://card-processor.example/api/credit-balance/",
+        "role": "listener",
+        "direction": "in"
+      }
+    ],
+    "subsystem": "Finance"
+  },
+  {
+    "id": "bank-adapter",
+    "name": "Bank Adapter",
+    "type": "service",
+    "external": true,
+    "server": "partner.example",
+    "folder": "",
+    "documentation": "https://docs.example/bank-adapter",
+    "description": "Handles bank adapter operations for the finance domain.",
+    "connectors": [
+      {
+        "id": "c0",
+        "name": "Card Processor",
+        "address": "https://card-processor.example/api/bank-adapter/sync/",
+        "role": "client",
+        "direction": "out"
+      }
+    ],
+    "subsystem": "Finance"
+  },
+  {
+    "id": "refund-worker",
+    "name": "Refund Worker",
+    "type": "process",
+    "external": false,
+    "server": "finance-02",
+    "folder": "/apps/finance/refund-worker",
+    "documentation": "https://docs.example/refund-worker",
+    "description": "Handles refund worker operations for the finance domain.",
+    "connectors": [
+      {
+        "id": "c0",
+        "name": "Card Processor",
+        "address": "https://card-processor.example/api/refund-worker/sync/",
+        "role": "client",
+        "direction": "out"
+      }
+    ],
+    "subsystem": "Finance"
+  },
+  {
+    "id": "fraud-detection",
+    "name": "Fraud Detection",
+    "type": "service",
+    "external": false,
+    "server": "finance-02",
+    "folder": "/apps/finance/fraud-detection",
+    "documentation": "https://docs.example/fraud-detection",
+    "description": "Handles fraud detection operations for the finance domain.",
+    "connectors": [
+      {
+        "id": "c0",
+        "name": "Card Processor",
+        "address": "https://card-processor.example/api/fraud-detection/sync/",
+        "role": "client",
+        "direction": "out"
+      }
+    ],
+    "subsystem": "Finance"
+  },
+  {
+    "id": "tax-engine",
+    "name": "Tax Engine",
+    "type": "service",
+    "external": false,
+    "server": "finance-02",
+    "folder": "/apps/finance/tax-engine",
+    "documentation": "https://docs.example/tax-engine",
+    "description": "Handles tax engine operations for the finance domain.",
+    "connectors": [
+      {
+        "id": "c0",
+        "name": "Card Processor",
+        "address": "https://card-processor.example/api/tax-engine/sync/",
+        "role": "client",
+        "direction": "out"
+      }
+    ],
+    "subsystem": "Finance"
+  },
+  {
+    "id": "invoice-service",
+    "name": "Invoice Service",
+    "type": "service",
+    "external": false,
+    "server": "finance-03",
+    "folder": "/apps/finance/invoice-service",
+    "documentation": "https://docs.example/invoice-service",
+    "description": "Handles invoice service operations for the finance domain.",
+    "connectors": [
+      {
+        "id": "c0",
+        "name": "Card Processor",
+        "address": "https://card-processor.example/api/invoice-service/sync/",
+        "role": "client",
+        "direction": "out"
+      }
+    ],
+    "subsystem": "Finance"
+  },
+  {
+    "id": "ledger-export",
+    "name": "Ledger Export",
+    "type": "process",
+    "external": false,
+    "server": "finance-03",
+    "folder": "/apps/finance/ledger-export",
+    "documentation": "https://docs.example/ledger-export",
+    "description": "Handles ledger export operations for the finance domain.",
+    "connectors": [
+      {
+        "id": "c0",
+        "name": "Transactions",
+        "address": "postgresql://ledger.example:5432/book",
+        "role": "listener",
+        "direction": "in"
+      },
+      {
+        "id": "c1",
+        "name": "Card Processor",
+        "address": "https://card-processor.example/api/ledger-export/sync/",
+        "role": "client",
+        "direction": "out"
+      }
+    ],
+    "subsystem": "Finance"
+  },
+  {
+    "id": "settlement-worker",
+    "name": "Settlement Worker",
+    "type": "process",
+    "external": false,
+    "server": "finance-03",
+    "folder": "/apps/finance/settlement-worker",
+    "documentation": "https://docs.example/settlement-worker",
+    "description": "Handles settlement worker operations for the finance domain.",
+    "connectors": [
+      {
+        "id": "c0",
+        "name": "Card Processor",
+        "address": "https://card-processor.example/api/settlement-worker/sync/",
+        "role": "client",
+        "direction": "out"
+      }
+    ],
+    "subsystem": "Finance"
+  },
+  {
+    "id": "credit-balance",
+    "name": "Credit Balance",
+    "type": "service",
+    "external": false,
+    "server": "finance-04",
+    "folder": "/apps/finance/credit-balance",
+    "documentation": "https://docs.example/credit-balance",
+    "description": "Handles credit balance operations for the finance domain.",
+    "connectors": [
+      {
+        "id": "c0",
+        "name": "Card Processor",
+        "address": "https://card-processor.example/api/credit-balance/sync/",
+        "role": "client",
+        "direction": "out"
+      }
+    ],
+    "subsystem": "Finance"
+  },
+  {
+    "id": "shipping",
+    "name": "Shipping Service",
+    "type": "service",
+    "external": false,
+    "server": "delivery-01",
+    "folder": "/apps/delivery/shipping",
+    "documentation": "https://docs.example/shipping",
+    "description": "Handles shipping service operations for the delivery domain.",
+    "connectors": [
+      {
+        "id": "c0",
+        "name": "New order",
+        "address": "amqp://events.example/orders.created",
+        "role": "listener",
+        "direction": "in",
+        "data": "OrderCreated"
+      },
+      {
+        "id": "c1",
+        "name": "Route",
+        "address": "tcp://planner.example:9050",
+        "role": "client",
+        "direction": "out"
+      },
+      {
+        "id": "c2",
+        "name": "Labels",
+        "address": "sftp://print.example/labels/",
+        "role": "client",
+        "direction": "out",
+        "masks": [
+          "*.pdf"
+        ]
+      }
+    ],
+    "subsystem": "Delivery"
+  },
+  {
+    "id": "route-planner",
+    "name": "Route Planner",
+    "type": "service",
+    "external": false,
+    "server": "delivery-01",
+    "folder": "/apps/delivery/route-planner",
+    "documentation": "https://docs.example/route-planner",
+    "description": "Handles route planner operations for the delivery domain.",
+    "connectors": [
+      {
+        "id": "c0",
+        "name": "Plan route",
+        "address": "tcp://planner.example:9050",
+        "role": "listener",
+        "direction": "in"
+      },
+      {
+        "id": "c1",
+        "name": "Courier Portal",
+        "address": "https://route-planner.example/api/courier-portal/",
+        "role": "listener",
+        "direction": "in"
+      },
+      {
+        "id": "c2",
+        "name": "Label Printer",
+        "address": "https://route-planner.example/api/label-printer/",
+        "role": "listener",
+        "direction": "in"
+      },
+      {
+        "id": "c3",
+        "name": "Parcel Tracker",
+        "address": "https://route-planner.example/api/parcel-tracker/",
+        "role": "listener",
+        "direction": "in"
+      },
+      {
+        "id": "c4",
+        "name": "Pickup Points",
+        "address": "https://route-planner.example/api/pickup-points/",
+        "role": "listener",
+        "direction": "in"
+      },
+      {
+        "id": "c5",
+        "name": "Carrier Adapter",
+        "address": "https://route-planner.example/api/carrier-adapter/",
+        "role": "listener",
+        "direction": "in"
+      },
+      {
+        "id": "c6",
+        "name": "Dispatch Worker",
+        "address": "https://route-planner.example/api/dispatch-worker/",
+        "role": "listener",
+        "direction": "in"
+      },
+      {
+        "id": "c7",
+        "name": "Delivery Calendar",
+        "address": "https://route-planner.example/api/delivery-calendar/",
+        "role": "listener",
+        "direction": "in"
+      },
+      {
+        "id": "c8",
+        "name": "Address Validator",
+        "address": "https://route-planner.example/api/address-validator/",
+        "role": "listener",
+        "direction": "in"
+      }
+    ],
+    "subsystem": "Delivery"
+  },
+  {
+    "id": "courier-portal",
+    "name": "Courier Portal",
+    "type": "service",
+    "external": true,
+    "server": "partner.example",
+    "folder": "",
+    "documentation": "https://docs.example/courier-portal",
+    "description": "Handles courier portal operations for the delivery domain.",
+    "connectors": [
+      {
+        "id": "c0",
+        "name": "Route Planner",
+        "address": "https://route-planner.example/api/courier-portal/sync/",
+        "role": "client",
+        "direction": "out"
+      }
+    ],
+    "subsystem": "Delivery"
+  },
+  {
+    "id": "label-printer",
+    "name": "Label Printer",
+    "type": "process",
+    "external": false,
+    "server": "delivery-02",
+    "folder": "/apps/delivery/label-printer",
+    "documentation": "https://docs.example/label-printer",
+    "description": "Handles label printer operations for the delivery domain.",
+    "connectors": [
+      {
+        "id": "c0",
+        "name": "Print jobs",
+        "address": "sftp://print.example/labels/",
+        "role": "listener",
+        "direction": "in",
+        "masks": [
+          "*.pdf"
+        ]
+      },
+      {
+        "id": "c1",
+        "name": "Route Planner",
+        "address": "https://route-planner.example/api/label-printer/sync/",
+        "role": "client",
+        "direction": "out"
+      }
+    ],
+    "subsystem": "Delivery"
+  },
+  {
+    "id": "parcel-tracker",
+    "name": "Parcel Tracker",
+    "type": "service",
+    "external": false,
+    "server": "delivery-02",
+    "folder": "/apps/delivery/parcel-tracker",
+    "documentation": "https://docs.example/parcel-tracker",
+    "description": "Handles parcel tracker operations for the delivery domain.",
+    "connectors": [
+      {
+        "id": "c0",
+        "name": "Route Planner",
+        "address": "https://route-planner.example/api/parcel-tracker/sync/",
+        "role": "client",
+        "direction": "out"
+      }
+    ],
+    "subsystem": "Delivery"
+  },
+  {
+    "id": "pickup-points",
+    "name": "Pickup Points",
+    "type": "service",
+    "external": false,
+    "server": "delivery-02",
+    "folder": "/apps/delivery/pickup-points",
+    "documentation": "https://docs.example/pickup-points",
+    "description": "Handles pickup points operations for the delivery domain.",
+    "connectors": [
+      {
+        "id": "c0",
+        "name": "Route Planner",
+        "address": "https://route-planner.example/api/pickup-points/sync/",
+        "role": "client",
+        "direction": "out"
+      }
+    ],
+    "subsystem": "Delivery"
+  },
+  {
+    "id": "carrier-adapter",
+    "name": "Carrier Adapter",
+    "type": "service",
+    "external": true,
+    "server": "partner.example",
+    "folder": "",
+    "documentation": "https://docs.example/carrier-adapter",
+    "description": "Handles carrier adapter operations for the delivery domain.",
+    "connectors": [
+      {
+        "id": "c0",
+        "name": "Route Planner",
+        "address": "https://route-planner.example/api/carrier-adapter/sync/",
+        "role": "client",
+        "direction": "out"
+      }
+    ],
+    "subsystem": "Delivery"
+  },
+  {
+    "id": "dispatch-worker",
+    "name": "Dispatch Worker",
+    "type": "process",
+    "external": false,
+    "server": "delivery-03",
+    "folder": "/apps/delivery/dispatch-worker",
+    "documentation": "https://docs.example/dispatch-worker",
+    "description": "Handles dispatch worker operations for the delivery domain.",
+    "connectors": [
+      {
+        "id": "c0",
+        "name": "Route Planner",
+        "address": "https://route-planner.example/api/dispatch-worker/sync/",
+        "role": "client",
+        "direction": "out"
+      }
+    ],
+    "subsystem": "Delivery"
+  },
+  {
+    "id": "delivery-calendar",
+    "name": "Delivery Calendar",
+    "type": "service",
+    "external": false,
+    "server": "delivery-03",
+    "folder": "/apps/delivery/delivery-calendar",
+    "documentation": "https://docs.example/delivery-calendar",
+    "description": "Handles delivery calendar operations for the delivery domain.",
+    "connectors": [
+      {
+        "id": "c0",
+        "name": "Route Planner",
+        "address": "https://route-planner.example/api/delivery-calendar/sync/",
+        "role": "client",
+        "direction": "out"
+      }
+    ],
+    "subsystem": "Delivery"
+  },
+  {
+    "id": "address-validator",
+    "name": "Address Validator",
+    "type": "service",
+    "external": false,
+    "server": "delivery-04",
+    "folder": "/apps/delivery/address-validator",
+    "documentation": "https://docs.example/address-validator",
+    "description": "Handles address validator operations for the delivery domain.",
+    "connectors": [
+      {
+        "id": "c0",
+        "name": "Route Planner",
+        "address": "https://route-planner.example/api/address-validator/sync/",
+        "role": "client",
+        "direction": "out"
+      }
+    ],
+    "subsystem": "Delivery"
+  },
+  {
+    "id": "warehouse",
+    "name": "Warehouse Sync",
+    "type": "process",
+    "external": false,
+    "server": "stock-01",
+    "folder": "/apps/stock/warehouse",
+    "documentation": "https://docs.example/warehouse",
+    "description": "Handles warehouse sync operations for the stock domain.",
+    "connectors": [
+      {
+        "id": "c0",
+        "name": "Stock feed",
+        "address": "/exchange/stock/",
+        "role": "client",
+        "direction": "out",
+        "masks": [
+          "stock-*.csv",
+          "restock-??.xml"
+        ]
+      },
+      {
+        "id": "c1",
+        "name": "Inventory",
+        "address": "tcp://stock.example:8010",
+        "role": "listener",
+        "direction": "in"
+      },
+      {
+        "id": "c2",
+        "name": "Upload",
+        "address": "sftp://partners.example/stock/",
+        "role": "client",
+        "direction": "out",
+        "masks": [
+          "*.csv"
+        ]
+      }
+    ],
+    "subsystem": "Stock"
+  },
+  {
+    "id": "inventory-service",
+    "name": "Inventory Service",
+    "type": "service",
+    "external": false,
+    "server": "stock-01",
+    "folder": "/apps/stock/inventory-service",
+    "documentation": "https://docs.example/inventory-service",
+    "description": "Handles inventory service operations for the stock domain.",
+    "connectors": [
+      {
+        "id": "c0",
+        "name": "Balances",
+        "address": "tcp://stock.example:8010",
+        "role": "client",
+        "direction": "out"
+      },
+      {
+        "id": "c1",
+        "name": "Stock Reservation",
+        "address": "https://inventory-service.example/api/stock-reservation/",
+        "role": "listener",
+        "direction": "in"
+      },
+      {
+        "id": "c2",
+        "name": "Supplier Portal",
+        "address": "https://inventory-service.example/api/supplier-portal/",
+        "role": "listener",
+        "direction": "in"
+      },
+      {
+        "id": "c3",
+        "name": "Receiving Worker",
+        "address": "https://inventory-service.example/api/receiving-worker/",
+        "role": "listener",
+        "direction": "in"
+      },
+      {
+        "id": "c4",
+        "name": "Restock Planner",
+        "address": "https://inventory-service.example/api/restock-planner/",
+        "role": "listener",
+        "direction": "in"
+      },
+      {
+        "id": "c5",
+        "name": "Stock Audit",
+        "address": "https://inventory-service.example/api/stock-audit/",
+        "role": "listener",
+        "direction": "in"
+      },
+      {
+        "id": "c6",
+        "name": "Bin Allocation",
+        "address": "https://inventory-service.example/api/bin-allocation/",
+        "role": "listener",
+        "direction": "in"
+      },
+      {
+        "id": "c7",
+        "name": "Packing Station",
+        "address": "https://inventory-service.example/api/packing-station/",
+        "role": "listener",
+        "direction": "in"
+      },
+      {
+        "id": "c8",
+        "name": "Warehouse Scanner",
+        "address": "https://inventory-service.example/api/warehouse-scanner/",
+        "role": "listener",
+        "direction": "in"
+      },
+      {
+        "id": "c9",
+        "name": "catalog-service",
+        "address": "amqp://bus.example/catalog-service.inventory-service",
+        "role": "listener",
+        "direction": "in"
+      }
+    ],
+    "subsystem": "Stock"
+  },
+  {
+    "id": "stock-reservation",
+    "name": "Stock Reservation",
+    "type": "service",
+    "external": false,
+    "server": "stock-01",
+    "folder": "/apps/stock/stock-reservation",
+    "documentation": "https://docs.example/stock-reservation",
+    "description": "Handles stock reservation operations for the stock domain.",
+    "connectors": [
+      {
+        "id": "c0",
+        "name": "Inventory Service",
+        "address": "https://inventory-service.example/api/stock-reservation/sync/",
+        "role": "client",
+        "direction": "out"
+      },
+      {
+        "id": "c1",
+        "name": "cart-service",
+        "address": "amqp://bus.example/stock-reservation.cart-service",
+        "role": "client",
+        "direction": "out"
+      }
+    ],
+    "subsystem": "Stock"
+  },
+  {
+    "id": "supplier-portal",
+    "name": "Supplier Portal",
+    "type": "service",
+    "external": true,
+    "server": "partner.example",
+    "folder": "",
+    "documentation": "https://docs.example/supplier-portal",
+    "description": "Handles supplier portal operations for the stock domain.",
+    "connectors": [
+      {
+        "id": "c0",
+        "name": "Stock list",
+        "address": "sftp://partners.example/stock/",
+        "role": "listener",
+        "direction": "in",
+        "masks": [
+          "*.csv"
+        ]
+      },
+      {
+        "id": "c1",
+        "name": "Inventory Service",
+        "address": "https://inventory-service.example/api/supplier-portal/sync/",
+        "role": "client",
+        "direction": "out"
+      }
+    ],
+    "subsystem": "Stock"
+  },
+  {
+    "id": "receiving-worker",
+    "name": "Receiving Worker",
+    "type": "process",
+    "external": false,
+    "server": "stock-02",
+    "folder": "/apps/stock/receiving-worker",
+    "documentation": "https://docs.example/receiving-worker",
+    "description": "Handles receiving worker operations for the stock domain.",
+    "connectors": [
+      {
+        "id": "c0",
+        "name": "Inventory Service",
+        "address": "https://inventory-service.example/api/receiving-worker/sync/",
+        "role": "client",
+        "direction": "out"
+      }
+    ],
+    "subsystem": "Stock"
+  },
+  {
+    "id": "restock-planner",
+    "name": "Restock Planner",
+    "type": "service",
+    "external": false,
+    "server": "stock-02",
+    "folder": "/apps/stock/restock-planner",
+    "documentation": "https://docs.example/restock-planner",
+    "description": "Handles restock planner operations for the stock domain.",
+    "connectors": [
+      {
+        "id": "c0",
+        "name": "Inventory Service",
+        "address": "https://inventory-service.example/api/restock-planner/sync/",
+        "role": "client",
+        "direction": "out"
+      }
+    ],
+    "subsystem": "Stock"
+  },
+  {
+    "id": "stock-audit",
+    "name": "Stock Audit",
+    "type": "service",
+    "external": false,
+    "server": "stock-03",
+    "folder": "/apps/stock/stock-audit",
+    "documentation": "https://docs.example/stock-audit",
+    "description": "Handles stock audit operations for the stock domain.",
+    "connectors": [
+      {
+        "id": "c0",
+        "name": "Inventory Service",
+        "address": "https://inventory-service.example/api/stock-audit/sync/",
+        "role": "client",
+        "direction": "out"
+      }
+    ],
+    "subsystem": "Stock"
+  },
+  {
+    "id": "bin-allocation",
+    "name": "Bin Allocation",
+    "type": "service",
+    "external": false,
+    "server": "stock-03",
+    "folder": "/apps/stock/bin-allocation",
+    "documentation": "https://docs.example/bin-allocation",
+    "description": "Handles bin allocation operations for the stock domain.",
+    "connectors": [
+      {
+        "id": "c0",
+        "name": "Inventory Service",
+        "address": "https://inventory-service.example/api/bin-allocation/sync/",
+        "role": "client",
+        "direction": "out"
+      }
+    ],
+    "subsystem": "Stock"
+  },
+  {
+    "id": "packing-station",
+    "name": "Packing Station",
+    "type": "service",
+    "external": false,
+    "server": "stock-03",
+    "folder": "/apps/stock/packing-station",
+    "documentation": "https://docs.example/packing-station",
+    "description": "Handles packing station operations for the stock domain.",
+    "connectors": [
+      {
+        "id": "c0",
+        "name": "Inventory Service",
+        "address": "https://inventory-service.example/api/packing-station/sync/",
+        "role": "client",
+        "direction": "out"
+      }
+    ],
+    "subsystem": "Stock"
+  },
+  {
+    "id": "warehouse-scanner",
+    "name": "Warehouse Scanner",
+    "type": "service",
+    "external": false,
+    "server": "stock-04",
+    "folder": "/apps/stock/warehouse-scanner",
+    "documentation": "https://docs.example/warehouse-scanner",
+    "description": "Handles warehouse scanner operations for the stock domain.",
+    "connectors": [
+      {
+        "id": "c0",
+        "name": "Inventory Service",
+        "address": "https://inventory-service.example/api/warehouse-scanner/sync/",
+        "role": "client",
+        "direction": "out"
+      }
+    ],
+    "subsystem": "Stock"
+  },
+  {
+    "id": "catalog-service",
+    "name": "Catalog Service",
+    "type": "service",
+    "external": false,
+    "server": "market-01",
+    "folder": "/apps/market/catalog-service",
+    "documentation": "https://docs.example/catalog-service",
+    "description": "Handles catalog service operations for the market domain.",
+    "connectors": [
+      {
+        "id": "c0",
+        "name": "Product Search",
+        "address": "https://catalog-service.example/api/product-search/",
+        "role": "listener",
+        "direction": "in"
+      },
+      {
+        "id": "c1",
+        "name": "Pricing Service",
+        "address": "https://catalog-service.example/api/pricing-service/",
+        "role": "listener",
+        "direction": "in"
+      },
+      {
+        "id": "c2",
+        "name": "Promotion Engine",
+        "address": "https://catalog-service.example/api/promotion-engine/",
+        "role": "listener",
+        "direction": "in"
+      },
+      {
+        "id": "c3",
+        "name": "Coupon Service",
+        "address": "https://catalog-service.example/api/coupon-service/",
+        "role": "listener",
+        "direction": "in"
+      },
+      {
+        "id": "c4",
+        "name": "Product Reviews",
+        "address": "https://catalog-service.example/api/product-reviews/",
+        "role": "listener",
+        "direction": "in"
+      },
+      {
+        "id": "c5",
+        "name": "Wishlist Service",
+        "address": "https://catalog-service.example/api/wishlist-service/",
+        "role": "listener",
+        "direction": "in"
+      },
+      {
+        "id": "c6",
+        "name": "Recommendations",
+        "address": "https://catalog-service.example/api/recommendations/",
+        "role": "listener",
+        "direction": "in"
+      },
+      {
+        "id": "c7",
+        "name": "Media Library",
+        "address": "https://catalog-service.example/api/media-library/",
+        "role": "listener",
+        "direction": "in"
+      },
+      {
+        "id": "c8",
+        "name": "Image Resizer",
+        "address": "https://catalog-service.example/api/image-resizer/",
+        "role": "listener",
+        "direction": "in"
+      },
+      {
+        "id": "c9",
+        "name": "web-store",
+        "address": "amqp://bus.example/web-store.catalog-service",
+        "role": "listener",
+        "direction": "in"
+      },
+      {
+        "id": "c10",
+        "name": "inventory-service",
+        "address": "amqp://bus.example/catalog-service.inventory-service",
+        "role": "client",
+        "direction": "out"
+      }
+    ],
+    "subsystem": "Market"
+  },
+  {
+    "id": "product-search",
+    "name": "Product Search",
+    "type": "service",
+    "external": false,
+    "server": "market-01",
+    "folder": "/apps/market/product-search",
+    "documentation": "https://docs.example/product-search",
+    "description": "Handles product search operations for the market domain.",
+    "connectors": [
+      {
+        "id": "c0",
+        "name": "Catalog Service",
+        "address": "https://catalog-service.example/api/product-search/sync/",
+        "role": "client",
+        "direction": "out"
+      }
+    ],
+    "subsystem": "Market"
+  },
+  {
+    "id": "pricing-service",
+    "name": "Pricing Service",
+    "type": "service",
+    "external": false,
+    "server": "market-01",
+    "folder": "/apps/market/pricing-service",
+    "documentation": "https://docs.example/pricing-service",
+    "description": "Handles pricing service operations for the market domain.",
+    "connectors": [
+      {
+        "id": "c0",
+        "name": "Catalog Service",
+        "address": "https://catalog-service.example/api/pricing-service/sync/",
+        "role": "client",
+        "direction": "out"
+      }
+    ],
+    "subsystem": "Market"
+  },
+  {
+    "id": "promotion-engine",
+    "name": "Promotion Engine",
+    "type": "service",
+    "external": false,
+    "server": "market-02",
+    "folder": "/apps/market/promotion-engine",
+    "documentation": "https://docs.example/promotion-engine",
+    "description": "Handles promotion engine operations for the market domain.",
+    "connectors": [
+      {
+        "id": "c0",
+        "name": "Catalog Service",
+        "address": "https://catalog-service.example/api/promotion-engine/sync/",
+        "role": "client",
+        "direction": "out"
+      }
+    ],
+    "subsystem": "Market"
+  },
+  {
+    "id": "coupon-service",
+    "name": "Coupon Service",
+    "type": "service",
+    "external": false,
+    "server": "market-02",
+    "folder": "/apps/market/coupon-service",
+    "documentation": "https://docs.example/coupon-service",
+    "description": "Handles coupon service operations for the market domain.",
+    "connectors": [
+      {
+        "id": "c0",
+        "name": "Catalog Service",
+        "address": "https://catalog-service.example/api/coupon-service/sync/",
+        "role": "client",
+        "direction": "out"
+      }
+    ],
+    "subsystem": "Market"
+  },
+  {
+    "id": "product-reviews",
+    "name": "Product Reviews",
+    "type": "service",
+    "external": false,
+    "server": "market-02",
+    "folder": "/apps/market/product-reviews",
+    "documentation": "https://docs.example/product-reviews",
+    "description": "Handles product reviews operations for the market domain.",
+    "connectors": [
+      {
+        "id": "c0",
+        "name": "Catalog Service",
+        "address": "https://catalog-service.example/api/product-reviews/sync/",
+        "role": "client",
+        "direction": "out"
+      }
+    ],
+    "subsystem": "Market"
+  },
+  {
+    "id": "wishlist-service",
+    "name": "Wishlist Service",
+    "type": "service",
+    "external": false,
+    "server": "market-03",
+    "folder": "/apps/market/wishlist-service",
+    "documentation": "https://docs.example/wishlist-service",
+    "description": "Handles wishlist service operations for the market domain.",
+    "connectors": [
+      {
+        "id": "c0",
+        "name": "Catalog Service",
+        "address": "https://catalog-service.example/api/wishlist-service/sync/",
+        "role": "client",
+        "direction": "out"
+      }
+    ],
+    "subsystem": "Market"
+  },
+  {
+    "id": "recommendations",
+    "name": "Recommendations",
+    "type": "service",
+    "external": false,
+    "server": "market-03",
+    "folder": "/apps/market/recommendations",
+    "documentation": "https://docs.example/recommendations",
+    "description": "Handles recommendations operations for the market domain.",
+    "connectors": [
+      {
+        "id": "c0",
+        "name": "Catalog Service",
+        "address": "https://catalog-service.example/api/recommendations/sync/",
+        "role": "client",
+        "direction": "out"
+      }
+    ],
+    "subsystem": "Market"
+  },
+  {
+    "id": "media-library",
+    "name": "Media Library",
+    "type": "service",
+    "external": false,
+    "server": "market-03",
+    "folder": "/apps/market/media-library",
+    "documentation": "https://docs.example/media-library",
+    "description": "Handles media library operations for the market domain.",
+    "connectors": [
+      {
+        "id": "c0",
+        "name": "Catalog Service",
+        "address": "https://catalog-service.example/api/media-library/sync/",
+        "role": "client",
+        "direction": "out"
+      }
+    ],
+    "subsystem": "Market"
+  },
+  {
+    "id": "image-resizer",
+    "name": "Image Resizer",
+    "type": "process",
+    "external": false,
+    "server": "market-04",
+    "folder": "/apps/market/image-resizer",
+    "documentation": "https://docs.example/image-resizer",
+    "description": "Handles image resizer operations for the market domain.",
+    "connectors": [
+      {
+        "id": "c0",
+        "name": "Catalog Service",
+        "address": "https://catalog-service.example/api/image-resizer/sync/",
+        "role": "client",
+        "direction": "out"
+      }
+    ],
+    "subsystem": "Market"
+  },
+  {
+    "id": "identity-service",
+    "name": "Identity Service",
+    "type": "service",
+    "external": false,
+    "server": "accounts-01",
+    "folder": "/apps/accounts/identity-service",
+    "documentation": "https://docs.example/identity-service",
+    "description": "Handles identity service operations for the accounts domain.",
+    "connectors": [
+      {
+        "id": "c0",
+        "name": "Session Cache",
+        "address": "https://identity-service.example/api/session-cache/",
+        "role": "listener",
+        "direction": "in"
+      },
+      {
+        "id": "c1",
+        "name": "Customer Profiles",
+        "address": "https://identity-service.example/api/customer-profiles/",
+        "role": "listener",
+        "direction": "in"
+      },
+      {
+        "id": "c2",
+        "name": "Consent Registry",
+        "address": "https://identity-service.example/api/consent-registry/",
+        "role": "listener",
+        "direction": "in"
+      },
+      {
+        "id": "c3",
+        "name": "Loyalty Service",
+        "address": "https://identity-service.example/api/loyalty-service/",
+        "role": "listener",
+        "direction": "in"
+      },
+      {
+        "id": "c4",
+        "name": "Rewards Worker",
+        "address": "https://identity-service.example/api/rewards-worker/",
+        "role": "listener",
+        "direction": "in"
+      },
+      {
+        "id": "c5",
+        "name": "Account Recovery",
+        "address": "https://identity-service.example/api/account-recovery/",
+        "role": "listener",
+        "direction": "in"
+      },
+      {
+        "id": "c6",
+        "name": "Access Audit",
+        "address": "https://identity-service.example/api/access-audit/",
+        "role": "listener",
+        "direction": "in"
+      },
+      {
+        "id": "c7",
+        "name": "Address Book",
+        "address": "https://identity-service.example/api/address-book/",
+        "role": "listener",
+        "direction": "in"
+      },
+      {
+        "id": "c8",
+        "name": "Preferences",
+        "address": "https://identity-service.example/api/preferences/",
+        "role": "listener",
+        "direction": "in"
+      },
+      {
+        "id": "c9",
+        "name": "web-store",
+        "address": "amqp://bus.example/web-store.identity-service",
+        "role": "listener",
+        "direction": "in"
+      }
+    ],
+    "subsystem": "Accounts"
+  },
+  {
+    "id": "session-cache",
+    "name": "Session Cache",
+    "type": "service",
+    "external": false,
+    "server": "accounts-01",
+    "folder": "/apps/accounts/session-cache",
+    "documentation": "https://docs.example/session-cache",
+    "description": "Handles session cache operations for the accounts domain.",
+    "connectors": [
+      {
+        "id": "c0",
+        "name": "Identity Service",
+        "address": "https://identity-service.example/api/session-cache/sync/",
+        "role": "client",
+        "direction": "out"
+      }
+    ],
+    "subsystem": "Accounts"
+  },
+  {
+    "id": "customer-profiles",
+    "name": "Customer Profiles",
+    "type": "service",
+    "external": false,
+    "server": "accounts-01",
+    "folder": "/apps/accounts/customer-profiles",
+    "documentation": "https://docs.example/customer-profiles",
+    "description": "Handles customer profiles operations for the accounts domain.",
+    "connectors": [
+      {
+        "id": "c0",
+        "name": "Identity Service",
+        "address": "https://identity-service.example/api/customer-profiles/sync/",
+        "role": "client",
+        "direction": "out"
+      }
+    ],
+    "subsystem": "Accounts"
+  },
+  {
+    "id": "consent-registry",
+    "name": "Consent Registry",
+    "type": "service",
+    "external": false,
+    "server": "accounts-02",
+    "folder": "/apps/accounts/consent-registry",
+    "documentation": "https://docs.example/consent-registry",
+    "description": "Handles consent registry operations for the accounts domain.",
+    "connectors": [
+      {
+        "id": "c0",
+        "name": "Identity Service",
+        "address": "https://identity-service.example/api/consent-registry/sync/",
+        "role": "client",
+        "direction": "out"
+      }
+    ],
+    "subsystem": "Accounts"
+  },
+  {
+    "id": "loyalty-service",
+    "name": "Loyalty Service",
+    "type": "service",
+    "external": false,
+    "server": "accounts-02",
+    "folder": "/apps/accounts/loyalty-service",
+    "documentation": "https://docs.example/loyalty-service",
+    "description": "Handles loyalty service operations for the accounts domain.",
+    "connectors": [
+      {
+        "id": "c0",
+        "name": "Identity Service",
+        "address": "https://identity-service.example/api/loyalty-service/sync/",
+        "role": "client",
+        "direction": "out"
+      }
+    ],
+    "subsystem": "Accounts"
+  },
+  {
+    "id": "rewards-worker",
+    "name": "Rewards Worker",
+    "type": "process",
+    "external": false,
+    "server": "accounts-02",
+    "folder": "/apps/accounts/rewards-worker",
+    "documentation": "https://docs.example/rewards-worker",
+    "description": "Handles rewards worker operations for the accounts domain.",
+    "connectors": [
+      {
+        "id": "c0",
+        "name": "Identity Service",
+        "address": "https://identity-service.example/api/rewards-worker/sync/",
+        "role": "client",
+        "direction": "out"
+      }
+    ],
+    "subsystem": "Accounts"
+  },
+  {
+    "id": "account-recovery",
+    "name": "Account Recovery",
+    "type": "service",
+    "external": false,
+    "server": "accounts-03",
+    "folder": "/apps/accounts/account-recovery",
+    "documentation": "https://docs.example/account-recovery",
+    "description": "Handles account recovery operations for the accounts domain.",
+    "connectors": [
+      {
+        "id": "c0",
+        "name": "Identity Service",
+        "address": "https://identity-service.example/api/account-recovery/sync/",
+        "role": "client",
+        "direction": "out"
+      }
+    ],
+    "subsystem": "Accounts"
+  },
+  {
+    "id": "access-audit",
+    "name": "Access Audit",
+    "type": "service",
+    "external": false,
+    "server": "accounts-03",
+    "folder": "/apps/accounts/access-audit",
+    "documentation": "https://docs.example/access-audit",
+    "description": "Handles access audit operations for the accounts domain.",
+    "connectors": [
+      {
+        "id": "c0",
+        "name": "Identity Service",
+        "address": "https://identity-service.example/api/access-audit/sync/",
+        "role": "client",
+        "direction": "out"
+      }
+    ],
+    "subsystem": "Accounts"
+  },
+  {
+    "id": "address-book",
+    "name": "Address Book",
+    "type": "service",
+    "external": false,
+    "server": "accounts-03",
+    "folder": "/apps/accounts/address-book",
+    "documentation": "https://docs.example/address-book",
+    "description": "Handles address book operations for the accounts domain.",
+    "connectors": [
+      {
+        "id": "c0",
+        "name": "Identity Service",
+        "address": "https://identity-service.example/api/address-book/sync/",
+        "role": "client",
+        "direction": "out"
+      }
+    ],
+    "subsystem": "Accounts"
+  },
+  {
+    "id": "preferences",
+    "name": "Preferences",
+    "type": "service",
+    "external": false,
+    "server": "accounts-04",
+    "folder": "/apps/accounts/preferences",
+    "documentation": "https://docs.example/preferences",
+    "description": "Handles preferences operations for the accounts domain.",
+    "connectors": [
+      {
+        "id": "c0",
+        "name": "Identity Service",
+        "address": "https://identity-service.example/api/preferences/sync/",
+        "role": "client",
+        "direction": "out"
+      }
+    ],
+    "subsystem": "Accounts"
+  },
+  {
+    "id": "message-broker",
+    "name": "Message Broker",
+    "type": "service",
+    "external": false,
+    "server": "events-01",
+    "folder": "/apps/events/message-broker",
+    "documentation": "https://docs.example/message-broker",
+    "description": "Handles message broker operations for the events domain.",
+    "connectors": [
+      {
+        "id": "c0",
+        "name": "Notification Hub",
+        "address": "https://message-broker.example/api/notification-hub/",
+        "role": "listener",
+        "direction": "in"
+      },
+      {
+        "id": "c1",
+        "name": "Mail Sender",
+        "address": "https://message-broker.example/api/mail-sender/",
+        "role": "listener",
+        "direction": "in"
+      },
+      {
+        "id": "c2",
+        "name": "SMS Relay",
+        "address": "https://message-broker.example/api/sms-relay/",
+        "role": "listener",
+        "direction": "in"
+      },
+      {
+        "id": "c3",
+        "name": "Push Worker",
+        "address": "https://message-broker.example/api/push-worker/",
+        "role": "listener",
+        "direction": "in"
+      },
+      {
+        "id": "c4",
+        "name": "Template Store",
+        "address": "https://message-broker.example/api/template-store/",
+        "role": "listener",
+        "direction": "in"
+      },
+      {
+        "id": "c5",
+        "name": "Webhook Router",
+        "address": "https://message-broker.example/api/webhook-router/",
+        "role": "listener",
+        "direction": "in"
+      },
+      {
+        "id": "c6",
+        "name": "Bounce Handler",
+        "address": "https://message-broker.example/api/bounce-handler/",
+        "role": "listener",
+        "direction": "in"
+      },
+      {
+        "id": "c7",
+        "name": "Receipt Sender",
+        "address": "https://message-broker.example/api/receipt-sender/",
+        "role": "listener",
+        "direction": "in"
+      },
+      {
+        "id": "c8",
+        "name": "Chat Support",
+        "address": "https://message-broker.example/api/chat-support/",
+        "role": "listener",
+        "direction": "in"
+      },
+      {
+        "id": "c9",
+        "name": "notification-hub",
+        "address": "amqp://bus.example/notification-hub.message-broker",
+        "role": "listener",
+        "direction": "in"
+      }
+    ],
+    "subsystem": "Events"
+  },
+  {
+    "id": "notification-hub",
+    "name": "Notification Hub",
+    "type": "service",
+    "external": false,
+    "server": "events-01",
+    "folder": "/apps/events/notification-hub",
+    "documentation": "https://docs.example/notification-hub",
+    "description": "Handles notification hub operations for the events domain.",
+    "connectors": [
+      {
+        "id": "c0",
+        "name": "Message Broker",
+        "address": "https://message-broker.example/api/notification-hub/sync/",
+        "role": "client",
+        "direction": "out"
+      },
+      {
+        "id": "c1",
+        "name": "order-history",
+        "address": "amqp://bus.example/order-history.notification-hub",
+        "role": "listener",
+        "direction": "in"
+      },
+      {
+        "id": "c2",
+        "name": "message-broker",
+        "address": "amqp://bus.example/notification-hub.message-broker",
+        "role": "client",
+        "direction": "out"
+      }
+    ],
+    "subsystem": "Events"
+  },
+  {
+    "id": "mail-sender",
+    "name": "Mail Sender",
+    "type": "process",
+    "external": false,
+    "server": "events-01",
+    "folder": "/apps/events/mail-sender",
+    "documentation": "https://docs.example/mail-sender",
+    "description": "Handles mail sender operations for the events domain.",
+    "connectors": [
+      {
+        "id": "c0",
+        "name": "Message Broker",
+        "address": "https://message-broker.example/api/mail-sender/sync/",
+        "role": "client",
+        "direction": "out"
+      }
+    ],
+    "subsystem": "Events"
+  },
+  {
+    "id": "sms-relay",
+    "name": "SMS Relay",
+    "type": "service",
+    "external": true,
+    "server": "partner.example",
+    "folder": "",
+    "documentation": "https://docs.example/sms-relay",
+    "description": "Handles sms relay operations for the events domain.",
+    "connectors": [
+      {
+        "id": "c0",
+        "name": "Message Broker",
+        "address": "https://message-broker.example/api/sms-relay/sync/",
+        "role": "client",
+        "direction": "out"
+      }
+    ],
+    "subsystem": "Events"
+  },
+  {
+    "id": "push-worker",
+    "name": "Push Worker",
+    "type": "process",
+    "external": false,
+    "server": "events-02",
+    "folder": "/apps/events/push-worker",
+    "documentation": "https://docs.example/push-worker",
+    "description": "Handles push worker operations for the events domain.",
+    "connectors": [
+      {
+        "id": "c0",
+        "name": "Message Broker",
+        "address": "https://message-broker.example/api/push-worker/sync/",
+        "role": "client",
+        "direction": "out"
+      }
+    ],
+    "subsystem": "Events"
+  },
+  {
+    "id": "template-store",
+    "name": "Template Store",
+    "type": "service",
+    "external": false,
+    "server": "events-02",
+    "folder": "/apps/events/template-store",
+    "documentation": "https://docs.example/template-store",
+    "description": "Handles template store operations for the events domain.",
+    "connectors": [
+      {
+        "id": "c0",
+        "name": "Message Broker",
+        "address": "https://message-broker.example/api/template-store/sync/",
+        "role": "client",
+        "direction": "out"
+      }
+    ],
+    "subsystem": "Events"
+  },
+  {
+    "id": "webhook-router",
+    "name": "Webhook Router",
+    "type": "service",
+    "external": false,
+    "server": "events-03",
+    "folder": "/apps/events/webhook-router",
+    "documentation": "https://docs.example/webhook-router",
+    "description": "Handles webhook router operations for the events domain.",
+    "connectors": [
+      {
+        "id": "c0",
+        "name": "Message Broker",
+        "address": "https://message-broker.example/api/webhook-router/sync/",
+        "role": "client",
+        "direction": "out"
+      }
+    ],
+    "subsystem": "Events"
+  },
+  {
+    "id": "bounce-handler",
+    "name": "Bounce Handler",
+    "type": "process",
+    "external": false,
+    "server": "events-03",
+    "folder": "/apps/events/bounce-handler",
+    "documentation": "https://docs.example/bounce-handler",
+    "description": "Handles bounce handler operations for the events domain.",
+    "connectors": [
+      {
+        "id": "c0",
+        "name": "Message Broker",
+        "address": "https://message-broker.example/api/bounce-handler/sync/",
+        "role": "client",
+        "direction": "out"
+      }
+    ],
+    "subsystem": "Events"
+  },
+  {
+    "id": "receipt-sender",
+    "name": "Receipt Sender",
+    "type": "process",
+    "external": false,
+    "server": "events-03",
+    "folder": "/apps/events/receipt-sender",
+    "documentation": "https://docs.example/receipt-sender",
+    "description": "Handles receipt sender operations for the events domain.",
+    "connectors": [
+      {
+        "id": "c0",
+        "name": "Message Broker",
+        "address": "https://message-broker.example/api/receipt-sender/sync/",
+        "role": "client",
+        "direction": "out"
+      }
+    ],
+    "subsystem": "Events"
+  },
+  {
+    "id": "chat-support",
+    "name": "Chat Support",
+    "type": "service",
+    "external": false,
+    "server": "events-04",
+    "folder": "/apps/events/chat-support",
+    "documentation": "https://docs.example/chat-support",
+    "description": "Handles chat support operations for the events domain.",
+    "connectors": [
+      {
+        "id": "c0",
+        "name": "Message Broker",
+        "address": "https://message-broker.example/api/chat-support/sync/",
+        "role": "client",
+        "direction": "out"
+      }
+    ],
+    "subsystem": "Events"
+  },
+  {
+    "id": "order-analytics",
+    "name": "Order Analytics",
+    "type": "service",
+    "external": false,
+    "server": "analytics-01",
+    "folder": "/apps/analytics/order-analytics",
+    "documentation": "https://docs.example/order-analytics",
+    "description": "Handles order analytics operations for the analytics domain.",
+    "connectors": [
+      {
+        "id": "c0",
+        "name": "Sales Reports",
+        "address": "https://order-analytics.example/api/sales-reports/",
+        "role": "listener",
+        "direction": "in"
+      },
+      {
+        "id": "c1",
+        "name": "Data Warehouse",
+        "address": "https://order-analytics.example/api/data-warehouse/",
+        "role": "listener",
+        "direction": "in"
+      },
+      {
+        "id": "c2",
+        "name": "Revenue Forecast",
+        "address": "https://order-analytics.example/api/revenue-forecast/",
+        "role": "listener",
+        "direction": "in"
+      },
+      {
+        "id": "c3",
+        "name": "Demand Model",
+        "address": "https://order-analytics.example/api/demand-model/",
+        "role": "listener",
+        "direction": "in"
+      },
+      {
+        "id": "c4",
+        "name": "Event Collector",
+        "address": "https://order-analytics.example/api/event-collector/",
+        "role": "listener",
+        "direction": "in"
+      },
+      {
+        "id": "c5",
+        "name": "Clickstream Worker",
+        "address": "https://order-analytics.example/api/clickstream-worker/",
+        "role": "listener",
+        "direction": "in"
+      },
+      {
+        "id": "c6",
+        "name": "Metrics Store",
+        "address": "https://order-analytics.example/api/metrics-store/",
+        "role": "listener",
+        "direction": "in"
+      },
+      {
+        "id": "c7",
+        "name": "Dashboard API",
+        "address": "https://order-analytics.example/api/dashboard-api/",
+        "role": "listener",
+        "direction": "in"
+      },
+      {
+        "id": "c8",
+        "name": "Report Scheduler",
+        "address": "https://order-analytics.example/api/report-scheduler/",
+        "role": "listener",
+        "direction": "in"
+      },
+      {
+        "id": "c9",
+        "name": "erp-import",
+        "address": "amqp://bus.example/erp-import.order-analytics",
+        "role": "listener",
+        "direction": "in"
+      }
+    ],
+    "subsystem": "Analytics"
+  },
+  {
+    "id": "sales-reports",
+    "name": "Sales Reports",
+    "type": "service",
+    "external": false,
+    "server": "analytics-01",
+    "folder": "/apps/analytics/sales-reports",
+    "documentation": "https://docs.example/sales-reports",
+    "description": "Handles sales reports operations for the analytics domain.",
+    "connectors": [
+      {
+        "id": "c0",
+        "name": "Order Analytics",
+        "address": "https://order-analytics.example/api/sales-reports/sync/",
+        "role": "client",
+        "direction": "out"
+      }
+    ],
+    "subsystem": "Analytics"
+  },
+  {
+    "id": "data-warehouse",
+    "name": "Data Warehouse",
+    "type": "service",
+    "external": false,
+    "server": "analytics-01",
+    "folder": "/apps/analytics/data-warehouse",
+    "documentation": "https://docs.example/data-warehouse",
+    "description": "Handles data warehouse operations for the analytics domain.",
+    "connectors": [
+      {
+        "id": "c0",
+        "name": "Order Analytics",
+        "address": "https://order-analytics.example/api/data-warehouse/sync/",
+        "role": "client",
+        "direction": "out"
+      }
+    ],
+    "subsystem": "Analytics"
+  },
+  {
+    "id": "revenue-forecast",
+    "name": "Revenue Forecast",
+    "type": "service",
+    "external": false,
+    "server": "analytics-02",
+    "folder": "/apps/analytics/revenue-forecast",
+    "documentation": "https://docs.example/revenue-forecast",
+    "description": "Handles revenue forecast operations for the analytics domain.",
+    "connectors": [
+      {
+        "id": "c0",
+        "name": "Order Analytics",
+        "address": "https://order-analytics.example/api/revenue-forecast/sync/",
+        "role": "client",
+        "direction": "out"
+      }
+    ],
+    "subsystem": "Analytics"
+  },
+  {
+    "id": "demand-model",
+    "name": "Demand Model",
+    "type": "service",
+    "external": false,
+    "server": "analytics-02",
+    "folder": "/apps/analytics/demand-model",
+    "documentation": "https://docs.example/demand-model",
+    "description": "Handles demand model operations for the analytics domain.",
+    "connectors": [
+      {
+        "id": "c0",
+        "name": "Order Analytics",
+        "address": "https://order-analytics.example/api/demand-model/sync/",
+        "role": "client",
+        "direction": "out"
+      }
+    ],
+    "subsystem": "Analytics"
+  },
+  {
+    "id": "event-collector",
+    "name": "Event Collector",
+    "type": "service",
+    "external": false,
+    "server": "analytics-02",
+    "folder": "/apps/analytics/event-collector",
+    "documentation": "https://docs.example/event-collector",
+    "description": "Handles event collector operations for the analytics domain.",
+    "connectors": [
+      {
+        "id": "c0",
+        "name": "Order Analytics",
+        "address": "https://order-analytics.example/api/event-collector/sync/",
+        "role": "client",
+        "direction": "out"
+      }
+    ],
+    "subsystem": "Analytics"
+  },
+  {
+    "id": "clickstream-worker",
+    "name": "Clickstream Worker",
+    "type": "process",
+    "external": false,
+    "server": "analytics-03",
+    "folder": "/apps/analytics/clickstream-worker",
+    "documentation": "https://docs.example/clickstream-worker",
+    "description": "Handles clickstream worker operations for the analytics domain.",
+    "connectors": [
+      {
+        "id": "c0",
+        "name": "Order Analytics",
+        "address": "https://order-analytics.example/api/clickstream-worker/sync/",
+        "role": "client",
+        "direction": "out"
+      }
+    ],
+    "subsystem": "Analytics"
+  },
+  {
+    "id": "metrics-store",
+    "name": "Metrics Store",
+    "type": "service",
+    "external": false,
+    "server": "analytics-03",
+    "folder": "/apps/analytics/metrics-store",
+    "documentation": "https://docs.example/metrics-store",
+    "description": "Handles metrics store operations for the analytics domain.",
+    "connectors": [
+      {
+        "id": "c0",
+        "name": "Order Analytics",
+        "address": "https://order-analytics.example/api/metrics-store/sync/",
+        "role": "client",
+        "direction": "out"
+      }
+    ],
+    "subsystem": "Analytics"
+  },
+  {
+    "id": "dashboard-api",
+    "name": "Dashboard API",
+    "type": "service",
+    "external": false,
+    "server": "analytics-03",
+    "folder": "/apps/analytics/dashboard-api",
+    "documentation": "https://docs.example/dashboard-api",
+    "description": "Handles dashboard api operations for the analytics domain.",
+    "connectors": [
+      {
+        "id": "c0",
+        "name": "Order Analytics",
+        "address": "https://order-analytics.example/api/dashboard-api/sync/",
+        "role": "client",
+        "direction": "out"
+      }
+    ],
+    "subsystem": "Analytics"
+  },
+  {
+    "id": "report-scheduler",
+    "name": "Report Scheduler",
+    "type": "process",
+    "external": false,
+    "server": "analytics-04",
+    "folder": "/apps/analytics/report-scheduler",
+    "documentation": "https://docs.example/report-scheduler",
+    "description": "Handles report scheduler operations for the analytics domain.",
+    "connectors": [
+      {
+        "id": "c0",
+        "name": "Order Analytics",
+        "address": "https://order-analytics.example/api/report-scheduler/sync/",
+        "role": "client",
+        "direction": "out"
+      }
+    ],
+    "subsystem": "Analytics"
+  },
+  {
+    "id": "file-storage",
+    "name": "File Storage",
+    "type": "service",
+    "external": false,
+    "server": "exchange-01",
+    "folder": "/apps/exchange/file-storage",
+    "documentation": "https://docs.example/file-storage",
+    "description": "Handles file storage operations for the exchange domain.",
+    "connectors": [
+      {
+        "id": "c0",
+        "name": "Downloads",
+        "address": "sftp://files.example/orders/",
+        "role": "listener",
+        "direction": "out",
+        "masks": [
+          "orders-*.xml",
+          "daily-*.csv"
+        ]
+      },
+      {
+        "id": "c1",
+        "name": "Uploads",
+        "address": "/drop/orders/",
+        "role": "proxy",
+        "direction": "in",
+        "masks": [
+          "orders-*.xml",
+          "daily-*.csv"
+        ],
+        "forwardTo": [
+          "c0"
+        ]
+      }
+    ],
+    "subsystem": "Exchange"
+  },
+  {
+    "id": "erp-import",
+    "name": "ERP Import",
+    "type": "process",
+    "external": false,
+    "server": "exchange-01",
+    "folder": "/apps/exchange/erp-import",
+    "documentation": "https://docs.example/erp-import",
+    "description": "Handles erp import operations for the exchange domain.",
+    "connectors": [
+      {
+        "id": "c0",
+        "name": "Download",
+        "address": "sftp://files.example/orders/",
+        "role": "client",
+        "direction": "in",
+        "masks": [
+          "orders-*.xml"
+        ]
+      },
+      {
+        "id": "c1",
+        "name": "Accounting Sync",
+        "address": "https://erp-import.example/api/accounting-sync/",
+        "role": "listener",
+        "direction": "in"
+      },
+      {
+        "id": "c2",
+        "name": "Partner Gateway",
+        "address": "https://erp-import.example/api/partner-gateway/",
+        "role": "listener",
+        "direction": "in"
+      },
+      {
+        "id": "c3",
+        "name": "Supplier Import",
+        "address": "https://erp-import.example/api/supplier-import/",
+        "role": "listener",
+        "direction": "in"
+      },
+      {
+        "id": "c4",
+        "name": "Price Feed",
+        "address": "https://erp-import.example/api/price-feed/",
+        "role": "listener",
+        "direction": "in"
+      },
+      {
+        "id": "c5",
+        "name": "Catalog Export",
+        "address": "https://erp-import.example/api/catalog-export/",
+        "role": "listener",
+        "direction": "in"
+      },
+      {
+        "id": "c6",
+        "name": "Customs Export",
+        "address": "https://erp-import.example/api/customs-export/",
+        "role": "listener",
+        "direction": "in"
+      },
+      {
+        "id": "c7",
+        "name": "Archive Storage",
+        "address": "https://erp-import.example/api/archive-storage/",
+        "role": "listener",
+        "direction": "in"
+      },
+      {
+        "id": "c8",
+        "name": "Backup Worker",
+        "address": "https://erp-import.example/api/backup-worker/",
+        "role": "listener",
+        "direction": "in"
+      },
+      {
+        "id": "c9",
+        "name": "order-analytics",
+        "address": "amqp://bus.example/erp-import.order-analytics",
+        "role": "client",
+        "direction": "out"
+      },
+      {
+        "id": "c10",
+        "name": "job-scheduler",
+        "address": "amqp://bus.example/job-scheduler.erp-import",
+        "role": "listener",
+        "direction": "in"
+      }
+    ],
+    "subsystem": "Exchange"
+  },
+  {
+    "id": "accounting-sync",
+    "name": "Accounting Sync",
+    "type": "process",
+    "external": false,
+    "server": "exchange-01",
+    "folder": "/apps/exchange/accounting-sync",
+    "documentation": "https://docs.example/accounting-sync",
+    "description": "Handles accounting sync operations for the exchange domain.",
+    "connectors": [
+      {
+        "id": "c0",
+        "name": "Download",
+        "address": "sftp://files.example/orders/",
+        "role": "client",
+        "direction": "in",
+        "masks": [
+          "daily-*.csv"
+        ]
+      },
+      {
+        "id": "c1",
+        "name": "ERP Import",
+        "address": "https://erp-import.example/api/accounting-sync/sync/",
+        "role": "client",
+        "direction": "out"
+      }
+    ],
+    "subsystem": "Exchange"
+  },
+  {
+    "id": "partner-gateway",
+    "name": "Partner Gateway",
+    "type": "service",
+    "external": false,
+    "server": "exchange-02",
+    "folder": "/apps/exchange/partner-gateway",
+    "documentation": "https://docs.example/partner-gateway",
+    "description": "Handles partner gateway operations for the exchange domain.",
+    "connectors": [
+      {
+        "id": "c0",
+        "name": "ERP Import",
+        "address": "https://erp-import.example/api/partner-gateway/sync/",
+        "role": "client",
+        "direction": "out"
+      }
+    ],
+    "subsystem": "Exchange"
+  },
+  {
+    "id": "supplier-import",
+    "name": "Supplier Import",
+    "type": "process",
+    "external": false,
+    "server": "exchange-02",
+    "folder": "/apps/exchange/supplier-import",
+    "documentation": "https://docs.example/supplier-import",
+    "description": "Handles supplier import operations for the exchange domain.",
+    "connectors": [
+      {
+        "id": "c0",
+        "name": "ERP Import",
+        "address": "https://erp-import.example/api/supplier-import/sync/",
+        "role": "client",
+        "direction": "out"
+      }
+    ],
+    "subsystem": "Exchange"
+  },
+  {
+    "id": "price-feed",
+    "name": "Price Feed",
+    "type": "service",
+    "external": false,
+    "server": "exchange-02",
+    "folder": "/apps/exchange/price-feed",
+    "documentation": "https://docs.example/price-feed",
+    "description": "Handles price feed operations for the exchange domain.",
+    "connectors": [
+      {
+        "id": "c0",
+        "name": "ERP Import",
+        "address": "https://erp-import.example/api/price-feed/sync/",
+        "role": "client",
+        "direction": "out"
+      }
+    ],
+    "subsystem": "Exchange"
+  },
+  {
+    "id": "catalog-export",
+    "name": "Catalog Export",
+    "type": "process",
+    "external": false,
+    "server": "exchange-03",
+    "folder": "/apps/exchange/catalog-export",
+    "documentation": "https://docs.example/catalog-export",
+    "description": "Handles catalog export operations for the exchange domain.",
+    "connectors": [
+      {
+        "id": "c0",
+        "name": "ERP Import",
+        "address": "https://erp-import.example/api/catalog-export/sync/",
+        "role": "client",
+        "direction": "out"
+      }
+    ],
+    "subsystem": "Exchange"
+  },
+  {
+    "id": "customs-export",
+    "name": "Customs Export",
+    "type": "process",
+    "external": false,
+    "server": "exchange-03",
+    "folder": "/apps/exchange/customs-export",
+    "documentation": "https://docs.example/customs-export",
+    "description": "Handles customs export operations for the exchange domain.",
+    "connectors": [
+      {
+        "id": "c0",
+        "name": "ERP Import",
+        "address": "https://erp-import.example/api/customs-export/sync/",
+        "role": "client",
+        "direction": "out"
+      }
+    ],
+    "subsystem": "Exchange"
+  },
+  {
+    "id": "archive-storage",
+    "name": "Archive Storage",
+    "type": "service",
+    "external": false,
+    "server": "exchange-03",
+    "folder": "/apps/exchange/archive-storage",
+    "documentation": "https://docs.example/archive-storage",
+    "description": "Handles archive storage operations for the exchange domain.",
+    "connectors": [
+      {
+        "id": "c0",
+        "name": "ERP Import",
+        "address": "https://erp-import.example/api/archive-storage/sync/",
+        "role": "client",
+        "direction": "out"
+      }
+    ],
+    "subsystem": "Exchange"
+  },
+  {
+    "id": "backup-worker",
+    "name": "Backup Worker",
+    "type": "process",
+    "external": false,
+    "server": "exchange-04",
+    "folder": "/apps/exchange/backup-worker",
+    "documentation": "https://docs.example/backup-worker",
+    "description": "Handles backup worker operations for the exchange domain.",
+    "connectors": [
+      {
+        "id": "c0",
+        "name": "ERP Import",
+        "address": "https://erp-import.example/api/backup-worker/sync/",
+        "role": "client",
+        "direction": "out"
+      }
+    ],
+    "subsystem": "Exchange"
+  },
+  {
+    "id": "job-scheduler",
+    "name": "Job Scheduler",
+    "type": "process",
+    "external": false,
+    "server": "platform-01",
+    "folder": "/apps/platform/job-scheduler",
+    "documentation": "https://docs.example/job-scheduler",
+    "description": "Handles job scheduler operations for the platform domain.",
+    "connectors": [
+      {
+        "id": "c0",
+        "name": "Config Service",
+        "address": "https://job-scheduler.example/api/config-service/",
+        "role": "listener",
+        "direction": "in"
+      },
+      {
+        "id": "c1",
+        "name": "Health Monitor",
+        "address": "https://job-scheduler.example/api/health-monitor/",
+        "role": "listener",
+        "direction": "in"
+      },
+      {
+        "id": "c2",
+        "name": "Log Collector",
+        "address": "https://job-scheduler.example/api/log-collector/",
+        "role": "listener",
+        "direction": "in"
+      },
+      {
+        "id": "c3",
+        "name": "Trace Indexer",
+        "address": "https://job-scheduler.example/api/trace-indexer/",
+        "role": "listener",
+        "direction": "in"
+      },
+      {
+        "id": "c4",
+        "name": "Alert Router",
+        "address": "https://job-scheduler.example/api/alert-router/",
+        "role": "listener",
+        "direction": "in"
+      },
+      {
+        "id": "c5",
+        "name": "Search Indexer",
+        "address": "https://job-scheduler.example/api/search-indexer/",
+        "role": "listener",
+        "direction": "in"
+      },
+      {
+        "id": "c6",
+        "name": "Document Store",
+        "address": "https://job-scheduler.example/api/document-store/",
+        "role": "listener",
+        "direction": "in"
+      },
+      {
+        "id": "c7",
+        "name": "PDF Renderer",
+        "address": "https://job-scheduler.example/api/pdf-renderer/",
+        "role": "listener",
+        "direction": "in"
+      },
+      {
+        "id": "c8",
+        "name": "Retention Worker",
+        "address": "https://job-scheduler.example/api/retention-worker/",
+        "role": "listener",
+        "direction": "in"
+      },
+      {
+        "id": "c9",
+        "name": "erp-import",
+        "address": "amqp://bus.example/job-scheduler.erp-import",
+        "role": "client",
+        "direction": "out"
+      }
+    ],
+    "subsystem": "Platform"
+  },
+  {
+    "id": "config-service",
+    "name": "Config Service",
+    "type": "service",
+    "external": false,
+    "server": "platform-01",
+    "folder": "/apps/platform/config-service",
+    "documentation": "https://docs.example/config-service",
+    "description": "Handles config service operations for the platform domain.",
+    "connectors": [
+      {
+        "id": "c0",
+        "name": "Job Scheduler",
+        "address": "https://job-scheduler.example/api/config-service/sync/",
+        "role": "client",
+        "direction": "out"
+      }
+    ],
+    "subsystem": "Platform"
+  },
+  {
+    "id": "health-monitor",
+    "name": "Health Monitor",
+    "type": "service",
+    "external": false,
+    "server": "platform-01",
+    "folder": "/apps/platform/health-monitor",
+    "documentation": "https://docs.example/health-monitor",
+    "description": "Handles health monitor operations for the platform domain.",
+    "connectors": [
+      {
+        "id": "c0",
+        "name": "Status API",
+        "address": "https://status.example/api/",
+        "role": "listener",
+        "direction": "in"
+      },
+      {
+        "id": "c1",
+        "name": "Job Scheduler",
+        "address": "https://job-scheduler.example/api/health-monitor/sync/",
+        "role": "client",
+        "direction": "out"
+      }
+    ],
+    "subsystem": "Platform"
+  },
+  {
+    "id": "log-collector",
+    "name": "Log Collector",
+    "type": "service",
+    "external": false,
+    "server": "platform-02",
+    "folder": "/apps/platform/log-collector",
+    "documentation": "https://docs.example/log-collector",
+    "description": "Handles log collector operations for the platform domain.",
+    "connectors": [
+      {
+        "id": "c0",
+        "name": "Job Scheduler",
+        "address": "https://job-scheduler.example/api/log-collector/sync/",
+        "role": "client",
+        "direction": "out"
+      }
+    ],
+    "subsystem": "Platform"
+  },
+  {
+    "id": "trace-indexer",
+    "name": "Trace Indexer",
+    "type": "process",
+    "external": false,
+    "server": "platform-02",
+    "folder": "/apps/platform/trace-indexer",
+    "documentation": "https://docs.example/trace-indexer",
+    "description": "Handles trace indexer operations for the platform domain.",
+    "connectors": [
+      {
+        "id": "c0",
+        "name": "Job Scheduler",
+        "address": "https://job-scheduler.example/api/trace-indexer/sync/",
+        "role": "client",
+        "direction": "out"
+      }
+    ],
+    "subsystem": "Platform"
+  },
+  {
+    "id": "alert-router",
+    "name": "Alert Router",
+    "type": "service",
+    "external": false,
+    "server": "platform-02",
+    "folder": "/apps/platform/alert-router",
+    "documentation": "https://docs.example/alert-router",
+    "description": "Handles alert router operations for the platform domain.",
+    "connectors": [
+      {
+        "id": "c0",
+        "name": "Status check",
+        "address": "https://status.example/api/check/",
+        "role": "listener",
+        "direction": "in"
+      },
+      {
+        "id": "c1",
+        "name": "Job Scheduler",
+        "address": "https://job-scheduler.example/api/alert-router/sync/",
+        "role": "client",
+        "direction": "out"
+      }
+    ],
+    "subsystem": "Platform"
+  },
+  {
+    "id": "search-indexer",
+    "name": "Search Indexer",
+    "type": "process",
+    "external": false,
+    "server": "platform-03",
+    "folder": "/apps/platform/search-indexer",
+    "documentation": "https://docs.example/search-indexer",
+    "description": "Handles search indexer operations for the platform domain.",
+    "connectors": [
+      {
+        "id": "c0",
+        "name": "Job Scheduler",
+        "address": "https://job-scheduler.example/api/search-indexer/sync/",
+        "role": "client",
+        "direction": "out"
+      }
+    ],
+    "subsystem": "Platform"
+  },
+  {
+    "id": "document-store",
+    "name": "Document Store",
+    "type": "service",
+    "external": false,
+    "server": "platform-03",
+    "folder": "/apps/platform/document-store",
+    "documentation": "https://docs.example/document-store",
+    "description": "Handles document store operations for the platform domain.",
+    "connectors": [
+      {
+        "id": "c0",
+        "name": "Job Scheduler",
+        "address": "https://job-scheduler.example/api/document-store/sync/",
+        "role": "client",
+        "direction": "out"
+      }
+    ],
+    "subsystem": "Platform"
+  },
+  {
+    "id": "pdf-renderer",
+    "name": "PDF Renderer",
+    "type": "process",
+    "external": false,
+    "server": "platform-03",
+    "folder": "/apps/platform/pdf-renderer",
+    "documentation": "https://docs.example/pdf-renderer",
+    "description": "Handles pdf renderer operations for the platform domain.",
+    "connectors": [
+      {
+        "id": "c0",
+        "name": "Job Scheduler",
+        "address": "https://job-scheduler.example/api/pdf-renderer/sync/",
+        "role": "client",
+        "direction": "out"
+      }
+    ],
+    "subsystem": "Platform"
+  },
+  {
+    "id": "retention-worker",
+    "name": "Retention Worker",
+    "type": "process",
+    "external": false,
+    "server": "platform-04",
+    "folder": "/apps/platform/retention-worker",
+    "documentation": "https://docs.example/retention-worker",
+    "description": "Handles retention worker operations for the platform domain.",
+    "connectors": [
+      {
+        "id": "c0",
+        "name": "Job Scheduler",
+        "address": "https://job-scheduler.example/api/retention-worker/sync/",
+        "role": "client",
+        "direction": "out"
+      }
+    ],
+    "subsystem": "Platform"
+  }
+]

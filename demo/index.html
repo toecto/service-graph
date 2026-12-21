@@ -1,0 +1,23 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Service Graph</title>
+<link rel="stylesheet" href="../src/service-graph.css">
+<style>body{margin:0}main{height:100dvh}</style>
+<main></main>
+<script src="../src/service-graph.js"></script>
+<script>
+const root = document.querySelector('main')
+Promise.all([
+  fetch('services.json').then(r => r.json()),
+  fetch('config.json', {cache:'no-cache'}).then(r => r.ok ? r.json() : {}).catch(() => ({}))
+]).then(([nodes,config]) => {
+  window.graph = new ServiceGraph(root, nodes, [
+    ['gateway',0,35,0], ['warehouse',0,244,1],
+    ['orders',355,92,1], ['payments',710,0,1], ['shipping',710,244,1]
+  ], config)
+  document.title = window.graph.title
+}).catch(error => { root.textContent = error.message })
+</script>
+</html>

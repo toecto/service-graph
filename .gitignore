@@ -1,0 +1,26 @@
+# macOS
+.DS_Store
+._*
+
+# Editors
+.idea/
+.vscode/
+*.swp
+*.swo
+
+# Local configuration and data
+.env
+.env.*
+*.local.json
+
+# Logs and temporary files
+*.log
+*.tmp
+*.bak
+
+# Dependencies
+node_modules/
+
+# Local AI tooling
+.claude/
+.codex/
