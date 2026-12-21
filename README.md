@@ -47,6 +47,6 @@ When embedding the library, pass the parsed configuration as the optional fourth
 
 ## Data
 
-See demo/services.json for the complete fixture. Use the optional subsystem property for a short group name. Use unique node IDs and connector IDs unique within each node. A proxy's forwardTo array refers to exit IDs in the same node. Use masks for file patterns. Direction is relative to the node. A listening endpoint can send data to a client that reads it.
+See the [services.json format guide](SERVICES_FORMAT.md) for field definitions, matching rules, proxy routes and file exchange examples. The [demo inventory](demo/services.json) contains the complete fixture. Use the optional subsystem property for a short group name. Use unique node IDs and connector IDs unique within each node. A proxy's forwardTo array refers to exit IDs in the same node. Use masks for file patterns. Direction is relative to the node. A listening endpoint can send data to a client that reads it.
 
 Use synthetic, credential-free addresses. The library treats descriptive fields as plain text. The fragment contains node IDs and layout, so choose non-sensitive IDs.
