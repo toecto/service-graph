@@ -2,7 +2,7 @@
 
 ## Purpose and scope
 
-An engineer starts with a JSON snapshot of a distributed application and investigates how requests, files and messages travel between services and processes. The initial release provides a searchable two-dimensional desktop. The 3D overview and automatic clustering are deferred. The application never edits the snapshot.
+An engineer starts with a JSON Lines snapshot of a distributed application and investigates how requests, files and messages travel between services and processes. The initial release provides a searchable two-dimensional desktop. The 3D overview and automatic clustering are deferred. The application never edits the snapshot.
 
 Use English for the interface and all project files. Use plain browser JavaScript, HTML cards, SVG edges and a separate stylesheet. No framework, build step, remote assets, analytics or external API calls are required. The host supplies the snapshot. Documentation links open only on explicit user action. Keep project examples fictional.
 
@@ -12,13 +12,18 @@ Load optional branding from demo/config.json alongside the inventory. Apply a no
 
 ## Snapshot and connection discovery
 
-- Each node has a stable unique ID, name, short subsystem label, server, folder, documentation link, description, type (service or process), optional external flag and connectors. Missing descriptive values must not prevent rendering.
-- A connector has a local ID, name, address, optional data or file masks, role (listener, client or proxy) and direction (in, out or both). Role determines placement. Listeners and proxy entrances appear on the left, clients on the right. Direction determines the arrow relative to the node. A bidirectional connector appears once.
+- Assemble non-adjacent node and connector rows by server and nodeName, using an empty string for unknown servers. Merge duplicate values and combine masks. Retain the first conflicting nonempty property and report the line and optional source. Skip malformed lines. Follow [the format guide](SERVICES_FORMAT.md).
+- Each node has a name, short subsystem label, server, folder, documentation link, description, type (service or process), optional external flag and connectors. Missing descriptive values must not prevent rendering.
+- A connector has a unique local name, address, optional data or file masks, role (listener or client) and direction (in, out or both). Role determines placement. Listeners and proxy entrances appear on the left, clients on the right. Direction determines the arrow relative to the node. A bidirectional connector appears once.
 - Infer transport from the address. Differentiate HTTP(S), folders, sockets, SFTP/FTP, database connections and queues with consistent colors. Unknown schemes get a neutral fallback.
 - Compare client endpoints with listener or proxy endpoints that can exchange data in compatible directions. Compare the complete address first and allow a listener path prefix at a segment boundary. Keep all valid alternatives, including broader matches alongside exact matches. Do not merge distinct hosts or schemes. Ignore URL query and fragment for routing.
 - On file transports, compare every pair of masks. An overlap in any pair allows a match. Support literal names, * and ? wildcards. Missing masks leave the address unrestricted. Non-file data describes the payload.
 - Resolve connections against the entire snapshot independently of desktop visibility. Flag ambiguous matches and distinguish missing addresses, unknown producers and unknown consumers. Show diagnostics on the connector and expose details on hover. A warning never suppresses a candidate.
-- A proxy entrance identifies its local exit connector(s) explicitly. Continue along the corresponding route, including in reverse, without following unrelated routes on that node. Keep intermediate proxies compact and expand every final destination. Terminate cycles and tolerate broken references. File storage can relay files between a writer and multiple readers.
+- Each proxy row pairs two local connector names after all connectors have been collected. Continue along the corresponding route, including in reverse, without following unrelated routes on that node. Keep intermediate proxies compact and expand every final destination. Terminate cycles and tolerate broken references. File storage can relay files between a writer and multiple readers.
+
+## Connection comments
+
+Resolve comment rows against exact endpoint pairs in either order after address matching. Report missing connections without creating them. Show a circular button as soon as the line is visible. Group notes on the same line and show their count. Keep the button readable at any zoom. Click to cycle through preview, full text and collapsed state. Stop the preview at the first sentence boundary or five words and add an ellipsis only if truncated. Skip preview when all notes fit. Comment expansion is transient.
 
 ## Desktop behavior
 

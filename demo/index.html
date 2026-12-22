@@ -10,13 +10,24 @@
 <script>
 const root = document.querySelector('main')
 Promise.all([
-  fetch('services.json').then(r => r.json()),
+  fetch('services.jsonl').then(r => {
+    if(!r.ok) throw Error('Unable to load services.jsonl')
+    return r.text()
+  }),
   fetch('config.json', {cache:'no-cache'}).then(r => r.ok ? r.json() : {}).catch(() => ({}))
 ]).then(([nodes,config]) => {
+  const key = ServiceGraph.nodeKey
+  // Restore bookmarks created before the JSON Lines migration.
+  const aliases = new Map([
+    ['Order Service','orders'], ['API Gateway','gateway'], ['Warehouse Sync','warehouse'],
+    ['Payment Service','payments'], ['Shipping Service','shipping']
+  ])
+  const legacyKey = n => aliases.get(n.name) || n.name.toLowerCase().replaceAll(' ','-')
   window.graph = new ServiceGraph(root, nodes, [
-    ['gateway',0,35,0], ['warehouse',0,244,1],
-    ['orders',355,92,1], ['payments',710,0,1], ['shipping',710,244,1]
-  ], config)
+    [key('checkout-01','API Gateway'),0,35,0], [key('stock-01','Warehouse Sync'),0,244,1],
+    [key('checkout-01','Order Service'),355,92,1], [key('finance-01','Payment Service'),710,0,1],
+    [key('delivery-01','Shipping Service'),710,244,1]
+  ], {...config,legacyKey})
   document.title = window.graph.title
 }).catch(error => { root.textContent = error.message })
 </script>

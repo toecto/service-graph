@@ -148,3 +148,17 @@
 .sg-sorting .sg-btn{min-width:24px;height:24px}
 .sg-sorting svg{width:15px;height:15px}
 @media(max-width:385px){.sg-controls{grid-template-columns:1fr;gap:4px}}
+
+/* Connection comments stay readable independently of camera scale. */
+.sg .sg-note{position:absolute;width:22px;height:22px;border-radius:50%;background:var(--panel);color:var(--c);border:1px solid var(--c);box-shadow:0 2px 6px #0002;z-index:1}
+.sg .sg-note.open,.sg .sg-note:hover{z-index:2147483646;background:var(--hover)}
+.sg-bubble{display:grid;place-items:center;width:100%;height:100%}
+.sg-bubble svg{width:14px;height:14px}
+.sg-bubble small{position:absolute;right:-6px;top:-6px;border-radius:10px;min-width:13px;padding:0 3px;background:var(--c);color:#111927;font:bold 10px/14px system-ui}
+.sg-note-body{position:absolute;display:block;background:var(--panel);color:var(--text);box-shadow:0 4px 18px #0003;border:1px solid var(--line);border-radius:9px;text-align:left;font:13px/1.45 system-ui;width:max-content;overflow:auto;overscroll-behavior:contain}
+.sg-note-row{display:block;white-space:pre-wrap;overflow-wrap:anywhere;padding:9px 12px;max-width:270px}
+.sg-note-row+.sg-note-row{border-top:1px solid var(--line)}
+.sg-note-row small{display:block;color:var(--muted);margin-top:4px}
+.sg-issues{position:relative;color:var(--warn)}
+.sg-issues summary{white-space:nowrap;cursor:pointer}
+.sg-issues div{position:absolute;right:0;top:32px;width:min(300px,60vw);max-height:50vh;overflow:auto;overflow-wrap:anywhere;padding:0 14px;background:var(--panel);border:1px solid var(--line);border-radius:8px;font-size:12px}

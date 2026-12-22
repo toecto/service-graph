@@ -1,84 +1,61 @@
-# services.json format
+# services.jsonl format
 
-Use this guide to generate a service inventory for Service Graph. The [demo inventory](demo/services.json) contains 100 fictional nodes. The demo loads `demo/services.json` on page load. Branding belongs in [config.json](demo/config.json).
+Each report emits one UTF-8 JSON object per physical line. Use double quotes and escape newlines inside strings as `\n`. Do not wrap the file in an array or put commas between lines. Terminate each report with a newline so it can be concatenated safely.
 
-## Start with two connected nodes
-
-Write a UTF-8 JSON array with one object per service or process. Use double quotes and omit comments and trailing commas. The library derives links from connectors. No separate edge list is needed.
-
-```json
-[
-  {
-    "id": "web-store",
-    "name": "Web Store",
-    "type": "service",
-    "subsystem": "Checkout",
-    "server": "checkout-01",
-    "external": false,
-    "folder": "/apps/checkout/web-store",
-    "documentation": "https://docs.example/web-store",
-    "description": "Displays recent orders.",
-    "connectors": [
-      {
-        "id": "list",
-        "name": "List orders",
-        "role": "client",
-        "direction": "out",
-        "address": "https://orders.example/api/list/",
-        "data": "OrderQuery"
-      }
-    ]
-  },
-  {
-    "id": "orders",
-    "name": "Order Service",
-    "type": "service",
-    "subsystem": "Checkout",
-    "server": "checkout-02",
-    "connectors": [
-      {
-        "id": "api",
-        "name": "Orders API",
-        "role": "listener",
-        "direction": "in",
-        "address": "https://orders.example/api/"
-      }
-    ]
-  }
-]
+```sh
+cat inventory.jsonl listeners.jsonl clients.jsonl routes.jsonl comments.jsonl > services.jsonl
 ```
 
-The client requests a path under the listener's API prefix. Search for **Web Store** and click **List orders** to open **Order Service**. Both cards must be on the desktop for the line to appear.
+The [demo inventory](demo/services.jsonl) contains 100 fictional nodes. The demo loads this file as text. Branding lives separately in [config.json](demo/config.json).
 
-## Node fields
+## Minimal example
 
-| Field | JSON type | Generator guidance |
+Copy these five lines into one file. The comment comes before the endpoints. The last line adds a property to the first node.
+
+```jsonl
+{"record":"node","server":"checkout-01","nodeName":"Web Store","type":"service","source":"inventory"}
+{"record":"comment","fromServer":"checkout-01","fromNode":"Web Store","fromConnector":"List orders","toServer":"checkout-02","toNode":"Order Service","toConnector":"Orders API","text":"Fetch the latest orders for the signed-in customer."}
+{"record":"connector","server":"checkout-02","nodeName":"Order Service","name":"Orders API","role":"listener","direction":"in","address":"https://orders.example/api/","source":"listeners"}
+{"record":"connector","server":"checkout-01","nodeName":"Web Store","name":"List orders","role":"client","direction":"out","address":"https://orders.example/api/list/","source":"clients"}
+{"record":"node","server":"checkout-01","nodeName":"Web Store","subsystem":"Checkout","source":"catalog"}
+```
+
+Search for Web Store and click List orders. Order Service is available even without a node row. A circular comment button appears on the line.
+
+## Identity and merging
+
+- Every row requires `record`. The optional string `source` names the report for diagnostics and comment attribution.
+- The node key is the pair `server` and `nodeName`. Repeat both on every row about that node. Names are case-sensitive and surrounding whitespace is trimmed. An omitted, null or blank server means the empty string. It never acts as a wildcard. Use a consistent server alias across reports.
+- Two nodes with the same name on one server merge even if their folders differ. Give them distinct names to keep them separate. A connector name must be unique within its node. No numeric ID or connector ID is needed.
+- Rows can occur anywhere. The loader assembles nodes and connectors, resolves proxy references, matches addresses and finally attaches comments. Identical properties merge. Missing, null and empty string values do not erase known data. For conflicting values the first nonempty value wins and the later row produces a warning. File masks are combined without duplicates.
+- Blank lines are ignored. Invalid JSON, unknown record types, missing keys, conflicting properties and unresolved references produce diagnostics with a one-based line number. Open the warning count in the header or read `graph.diagnostics`. Other valid rows still load.
+
+## Node properties
+
+Use `"record":"node"` with `nodeName` and `server` plus any subset of these properties.
+
+| Field | JSON type | Meaning |
 | --- | --- | --- |
-| `id` | string or number | Required, unique across the array. Prefer stable nonempty strings. Missing, null or duplicate IDs prevent loading. Saved layouts use these IDs. |
-| `name` | string | Display name. Defaults to the ID. |
-| `type` | string | Supply exactly one of `service` or `process`. |
-| `subsystem` | string | Optional short catalog group. Defaults to Unassigned. |
-| `external` | boolean | Optional. Use `true` for an external system. Omission means internal. |
-| `server` | string | Optional display and search value. It is never prepended to addresses. |
-| `folder` | string | Optional deployment folder. Use a connector to describe file exchange. |
-| `documentation` | string | Optional absolute HTTP or HTTPS link. Omit it to disable the documentation icon. |
-| `description` | string | Optional searchable plain text. |
-| `connectors` | array | Optional. Omit or use `[]` for a node with no known connectors. |
+| `type` | string | `service` or `process` |
+| `subsystem` | string | Short catalog group. Defaults to Unassigned. |
+| `external` | boolean | Set to `true` for an external node. Defaults to internal. |
+| `folder` | string | Deployment folder. Use a connector for file transfer. |
+| `documentation` | string | Absolute HTTP or HTTPS documentation URL. |
+| `description` | string | Searchable plain text. |
 
-## Connector fields
+## Connector properties
 
-| Field | JSON type | Generator guidance |
+Use `"record":"connector"` with `nodeName`, `server` and a nonempty `name`. Each row describes one endpoint. Several reports can contribute fields to that endpoint by repeating its name.
+
+| Field | JSON type | Meaning |
 | --- | --- | --- |
-| `id` | string | Give each connector a unique ID within its node. Required for targets referenced by `forwardTo`. |
-| `name` | string | Short label. Defaults to the address when available. |
-| `role` | string | `client` on the right, `listener` or `proxy` on the left. |
-| `direction` | string | Payload flow relative to this node. Use `in` for receiving, `out` for sending or `both` for two-way exchange. |
-| `address` | string | Endpoint or shared folder. An empty or omitted value produces a missing-address warning. |
-| `data` | string or string array | Optional payload names. On file transports these act as patterns when `masks` is absent. |
-| `masks` | string array | Optional filename patterns. Takes precedence over `data`, even for an empty array. |
-| `forwardTo` | string array | For a proxy entrance, list one or more exit connector IDs on the same node. |
+| `role` | string | `client` on the right or `listener` on the left. Define forwarding separately. |
+| `direction` | string | `in` receives, `out` sends, `both` exchanges data in both directions. |
+| `address` | string | Full endpoint or path. The node server is never prepended. |
+| `data` | string or string array | Optional payload names. Used as file patterns when masks are omitted. |
+| `masks` | string array | Optional filename patterns for file transports. |
 
-Role determines the side of the card. Direction determines the arrow. For example, a downloader is a client with direction `in`, while the server that provides the file is a listener with direction `out`. Use one connector with `both` for a bidirectional interface.
+Role determines placement. Direction controls the arrow relative to the node. A downloader is a client with direction `in`. A listener serving the download has direction `out`.
 
 ## How addresses match
 
@@ -99,83 +76,38 @@ The library infers transport from the address. Supply a full URL for web endpoin
 | Database | `postgres:`, `postgresql:`, `mysql:`, `mongodb:`, `redis:`, `jdbc:`, `mssql:`, `sqlserver:`, `oracle:`, strings beginning with `Server=` or `Data Source=` |
 | Other | Remaining address formats |
 
-## Route a request through a gateway
+## Proxy routes
 
-In the first example, change the Web Store client address to `https://shop.example/orders/list/`. Append the following node to the array, leaving the Order Service listener unchanged.
+Use one `proxy` row per route. The fields `from` and `to` name two different connectors on the same node. Repeat the entrance name with different exits for fan-out. Duplicate routes are ignored. A proxy row neither creates endpoints nor replaces address matching.
 
-```json
-{
-  "id": "gateway",
-  "name": "API Gateway",
-  "type": "service",
-  "connectors": [
-    {
-      "id": "public-orders",
-      "name": "Public orders",
-      "role": "proxy",
-      "direction": "in",
-      "address": "https://shop.example/orders/",
-      "forwardTo": ["orders-exit"]
-    },
-    {
-      "id": "orders-exit",
-      "name": "Forward orders",
-      "role": "client",
-      "direction": "out",
-      "address": "https://orders.example/api/list/"
-    }
-  ]
-}
+```jsonl
+{"record":"proxy","server":"edge-01","nodeName":"Gateway","from":"Public API","to":"Backend"}
+{"record":"connector","server":"edge-01","nodeName":"Gateway","name":"Public API","role":"listener","direction":"in","address":"https://shop.example/orders/"}
+{"record":"connector","server":"edge-01","nodeName":"Gateway","name":"Backend","role":"client","direction":"out","address":"https://orders.example/api/list/"}
 ```
 
-Clicking **List orders** now opens the compact gateway and the expanded Order Service. The entrance references a local connector ID. The exit's address determines the downstream match. Each entrance can have its own routes. The library also follows these routes in reverse.
+Append these lines to the minimal example and change the Web Store address to `https://shop.example/orders/list/`. Traversal follows the named route through the compact gateway in either direction. Update the comment to reference one of the two new lines because the direct connection no longer exists.
 
-## Exchange files through storage
+## File exchange through storage
 
-The following array is a standalone example. A process writes files to a folder and another process downloads them over SFTP. The storage node connects its two listeners through an explicit route.
-
-```json
-[
-  {
-    "id": "export",
-    "name": "Order Export",
-    "type": "process",
-    "connectors": [
-      {"id": "write", "name": "Write orders", "role": "client", "direction": "out", "address": "/exchange/orders/", "masks": ["orders-*.xml", "daily-??.csv"]}
-    ]
-  },
-  {
-    "id": "storage",
-    "name": "File Storage",
-    "type": "service",
-    "connectors": [
-      {"id": "upload", "name": "Uploads", "role": "proxy", "direction": "in", "address": "/exchange/orders/", "forwardTo": ["download"]},
-      {"id": "download", "name": "Downloads", "role": "listener", "direction": "out", "address": "sftp://files.example/orders/", "masks": ["orders-*.xml", "daily-??.csv"]}
-    ]
-  },
-  {
-    "id": "import",
-    "name": "Order Import",
-    "type": "process",
-    "connectors": [
-      {"id": "read", "name": "Read orders", "role": "client", "direction": "in", "address": "sftp://files.example/orders/", "masks": ["orders-*.xml"]}
-    ]
-  }
-]
+```jsonl
+{"record":"connector","server":"jobs-01","nodeName":"Export","name":"Write","role":"client","direction":"out","address":"/exchange/orders","masks":["orders-*.xml","daily-??.csv"]}
+{"record":"connector","server":"files-01","nodeName":"Storage","name":"Uploads","role":"listener","direction":"in","address":"/exchange/orders"}
+{"record":"proxy","server":"files-01","nodeName":"Storage","from":"Uploads","to":"Downloads"}
+{"record":"connector","server":"files-01","nodeName":"Storage","name":"Downloads","role":"listener","direction":"out","address":"sftp://files.example/orders/","masks":["orders-*.xml","daily-??.csv"]}
+{"record":"connector","server":"jobs-02","nodeName":"Import","name":"Read","role":"client","direction":"in","address":"sftp://files.example/orders/","masks":["orders-*.xml"]}
 ```
 
-Use the folder alone in `address`. Put file names or patterns in `masks`. A star matches zero or more characters. A question mark matches one character. Matching is case-sensitive. One overlapping pair of patterns is enough. An empty pattern list on either side allows every filename. Matching runs independently on each side of a proxy.
+A star matches zero or more characters. A question mark matches one character. One overlapping pair of case-sensitive patterns is enough. An empty mask list allows every filename. Each side of a storage route is matched independently. Escape Windows paths in JSON, for example `"C:\\exchange\\orders"`.
 
-For Windows paths, escape each backslash in JSON, for example `"C:\\exchange\\orders"`.
+## Connection comments
 
-## Diagnostics and safe export
+Use `"record":"comment"`. Identify both endpoints with `fromServer`, `fromNode`, `fromConnector` and `toServer`, `toNode`, `toConnector`. Supply nonempty plain `text`. Server naming follows the same rules as for nodes. Reversing the two complete endpoints identifies the same line.
 
-| Indicator | Meaning |
-| --- | --- |
-| `!` | Missing address, missing proxy exit or invalid local exit reference. |
-| `?` | No compatible peer in the inventory. Check role, direction, normalized path and file masks. |
-| `⚠` with a count | Multiple matching connectors. Inspect all candidates. Shared listeners can legitimately have several clients. |
+A comment never creates a connection. If a connector has several matches, only the specified pair receives the note. Multiple notes appear under one button with a count. Equal text from the same source is shown once. Click the icon to read the note. Long notes first show the first sentence or five words, whichever ends earlier. Click again for full text and once more to collapse.
 
-Hover over a connector to inspect the matches. Missing peers do not prevent other nodes from loading.
+## Connector diagnostics
 
-Use fictional or sanitized values in shared files. Omit credentials, tokens, personal information and private infrastructure details. Raw addresses can appear in the interface, and node IDs appear in saved URLs. The demo reads `services.json` directly and does not automatically load ignored local files.
+Hover over a connector to inspect its status. A question mark usually means no compatible peer. An exclamation mark identifies missing addresses or broken proxy exits. A warning count indicates multiple matching endpoints. These are inventory observations and can occur even with a valid report.
+
+Use synthetic or sanitized values. Never export credentials, tokens or private infrastructure details. The URL fragment includes server and node names. Files matching `*.local.jsonl` are ignored by Git and never loaded automatically.

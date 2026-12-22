@@ -4,6 +4,7 @@ const colors = {web:'#589eff', folder:'#ffb55c', socket:'#ae8bff', sftp:'#40d6b1
 const labels = {web:'HTTP',folder:'Folder',socket:'Socket',sftp:'SFTP',database:'Database',queue:'Queue',other:'Other'}
 const modes = ['Collapse','Show connectors','Show details']
 const paths = {
+ comment:'M5 4h14a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2h-8l-6 4v-4a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2ZM8 9h8M8 13h5',
  doc:'M5 3h9l5 5v13H5zM14 3v6h5M9 13h6M9 17h6',
  order:'M12 20V4M5 11l7-7 7 7',
  graph:'M5 6l14 6-14 6z M8 6a3 3 0 1 1-6 0 3 3 0 1 1 6 0M8 18a3 3 0 1 1-6 0 3 3 0 1 1 6 0M22 12a3 3 0 1 1-6 0 3 3 0 1 1 6 0',
@@ -69,7 +70,87 @@ function overlap(a,b){
  }
  return false
 }
-function inventory(data){
+const clean=value=>typeof value==='string'?value.trim():''
+function nodeKey(server,name){
+ return JSON.stringify([clean(server),clean(name)])
+}
+function lineKey(a,b){
+ return JSON.stringify([a,b].sort())
+}
+function endpointKey(id,name){
+ return JSON.stringify([id,clean(name)])
+}
+function parseReports(text){
+ const nodes=new Map(),connectors=new Map(),routes=[],comments=[],diagnostics=[]
+ function merge(target,row,fields,report){
+  for(const field of fields){
+   let value=row[field]
+   if(value==null||value==='')continue
+   if(field==='external'){
+    if(typeof value!=='boolean'){report('Expected a boolean for external');continue}
+   }else if(field==='masks'||field==='data'){
+    if(![value].flat().every(v=>typeof v==='string')){report('Invalid '+field);continue}
+    if(field==='masks'){
+     target.masks=[...new Set([...(target.masks||[]),...[value].flat()])]
+     continue
+    }
+   }else{
+    if(!clean(value)){report('Invalid '+field);continue}
+    value=clean(value)
+   }
+   if(target[field]===undefined)target[field]=value
+   else if(JSON.stringify(target[field])!==JSON.stringify(value))report('Conflicting '+field+' (kept first value)')
+  }
+ }
+ for(const [i,line] of text.split(/\r?\n/).entries()){
+  if(!line.trim())continue
+  let row
+  const report=message=>diagnostics.push({line:i+1,source:clean(row?.source),message})
+  try{row=JSON.parse(line.trim())}catch{report('Invalid JSON');continue}
+  if(!['node','connector','proxy','comment'].includes(row?.record)){report('Unknown record type');continue}
+  if(row.record==='comment'){
+   const ref=prefix=>{
+    const server=row[prefix+'Server'],name=row[prefix+'Node'],port=row[prefix+'Connector']
+    if((server!=null&&typeof server!=='string')||!clean(name)||!clean(port))return
+    return endpointKey(nodeKey(server,name),port)
+   }
+   const a=ref('from'),b=ref('to')
+   if(!a||!b||!clean(row.text)){report('Incomplete comment');continue}
+   comments.push({key:lineKey(a,b),text:row.text.trim(),source:clean(row.source),report})
+   continue
+  }
+  if(!clean(row.nodeName)||(row.server!=null&&typeof row.server!=='string')){report('Invalid node identity');continue}
+  const id=nodeKey(row.server,row.nodeName)
+  if(row.record==='proxy'){routes.push({id,from:clean(row.from),to:clean(row.to),report});continue}
+  if(row.record==='connector'&&!clean(row.name)){report('Missing connector name');continue}
+  if(!nodes.has(id))nodes.set(id,{id,name:clean(row.nodeName),server:clean(row.server),connectors:[]})
+  const node=nodes.get(id)
+  if(row.record==='node'){
+   merge(node,row,['type','subsystem','external','folder','documentation','description'],report)
+  }else{
+   const name=clean(row.name),key=endpointKey(id,name)
+   if(!connectors.has(key)){
+    const port={id:name,name}
+    node.connectors.push(port)
+    connectors.set(key,port)
+   }
+   merge(connectors.get(key),row,['role','direction','address','data','masks'],report)
+  }
+ }
+ for(const {id,from,to,report} of routes){
+  const entrance=connectors.get(endpointKey(id,from)),exit=connectors.get(endpointKey(id,to))
+  if(!entrance||!exit||entrance===exit){
+   report('Unresolved proxy route: '+from+' → '+to)
+   if(entrance)entrance.broken=true
+   continue
+  }
+  entrance.forwardTo??=[]
+  if(!entrance.forwardTo.includes(to))entrance.forwardTo.push(to)
+ }
+ return {data:[...nodes.values()],comments,diagnostics}
+}
+function inventory(input){
+ const {data,comments,diagnostics}=typeof input==='string'?parseReports(input):{data:input,comments:[],diagnostics:[]}
  const nodes=new Map(),ports=[]
  for(const n of data){
   if(n.id==null||nodes.has(n.id))throw Error('Invalid node ID')
@@ -85,7 +166,7 @@ function inventory(data){
  }
  const edges=[]
  for(const a of ports){
-  if(a.role==='proxy'){
+  if(a.role==='proxy'||a.forwardTo){
    const ids=[a.forwardTo??[]].flat()
    for(const id of ids){
     const b=a.node.ports.find(p=>p.id===id&&p!==a)
@@ -94,9 +175,9 @@ function inventory(data){
    }
    if(!ids.length)a.broken=true
   }
-  if(!a.right||!a.key)continue
+  if(!a.right||!a.key||!['in','out','both'].includes(a.direction))continue
   for(const b of ports){
-   if(b.right||!b.key||a.kind!==b.kind)continue
+   if(!['listener','proxy'].includes(b.role)||!['in','out','both'].includes(b.direction)||!b.key||a.kind!==b.kind)continue
    if(a.direction===b.direction&&a.direction!=='both')continue
    if(a.key!==b.key&&!a.key.startsWith(b.key+'/'))continue
    if(['folder','sftp'].includes(a.kind)&&a.masks.length&&b.masks.length&&
@@ -106,11 +187,22 @@ function inventory(data){
   }
  }
  for(const p of ports){
-  p.issue=!p.address?'Missing address':p.broken?'Missing proxy exit':
+  p.issue=!['client','listener','proxy'].includes(p.role)||!['in','out','both'].includes(p.direction)?'Invalid role or direction':!p.address?'Missing address':p.broken?'Missing proxy exit':
    !p.peers.length?({in:'Unknown source',out:'Unknown destination',both:'Unknown peer'}[p.direction]||'No match'):
    p.peers.length>1?'Multiple matches · '+p.peers.length:''
  }
- return {nodes,edges}
+ const byLine=new Map()
+ for(const pair of edges){
+  const [a,b]=pair
+  pair.notes=[]
+  byLine.set(lineKey(endpointKey(a.node.id,a.name),endpointKey(b.node.id,b.name)),pair)
+ }
+ for(const {key,text,source,report} of comments){
+  const pair=byLine.get(key)
+  if(!pair){report('Comment has no matching connection');continue}
+  if(!pair.notes.some(n=>n.text===text&&n.source===source))pair.notes.push({text,source})
+ }
+ return {nodes,edges,diagnostics}
 }
 function subsystemLabel(parent,n){
  const label=el(parent,'span','sg-sub',n.subsystem||'Unassigned')
@@ -171,12 +263,13 @@ function layoutRoutes(edges,cards,zoom){
   const offset=card.mode?port.elem.offsetTop+port.elem.offsetHeight/2:card.elem.offsetHeight/2
   return [card.x+(port.right?WIDTH:0),card.y+offset]
  }
- for(const [a,b] of edges){
+ for(const pair of edges){
+  const [a,b]=pair
   const left=cards.get(a.node.id),right=cards.get(b.node.id)
   if(!left||!right)continue
   const start=anchor(left,a),end=anchor(right,b)
   const [x,y]=start,[u,v]=end
-  const edge={a,b,start,end,mid:(y+v)/2}
+  const edge={a,b,pair,start,end,mid:(y+v)/2}
   if(u<x){
    const [upper,lower]=left.y<right.y?[left,right]:[right,left]
    const bottom=upper.y+upper.elem.offsetHeight,top=lower.y
@@ -224,12 +317,45 @@ function layoutRoutes(edges,cards,zoom){
  }
  return routes
 }
+function commentPreview(text){
+ const words=text.match(/\S+/g)||[]
+ const end=words.findIndex(word=>/[.!?…][”"')\]]*$/.test(word))
+ const length=Math.min(5,end<0?words.length:end+1)
+ return length<words.length?words.slice(0,length).join(' ')+'…':text
+}
+// Select a point on the curve near the arrow, keeping controls clear where possible.
+function notePosition(edge,zoom,occupied){
+ const [mx,my]=edge.marker
+ let best=Infinity,position=[mx,my]
+ for(let i=1;i<edge.points.length;i++){
+  const [x,y]=edge.points[i-1],[u,v]=edge.points[i]
+  const samples=Math.min(64,Math.max(1,Math.ceil(Math.hypot(x-u,y-v)*zoom/6)))
+  for(let j=0;j<samples;j++){
+   const px=x+(u-x)*j/samples,py=y+(v-y)*j/samples
+   const arrow=Math.hypot(px-mx,py-my)*zoom
+   const margin=Math.min(...[edge.start,edge.end].map(([a,b])=>Math.hypot(px-a,py-b)*zoom))
+   const collision=occupied.some(([a,b])=>Math.hypot(px-a,py-b)*zoom<24)
+   const cost=Math.abs(arrow-22)+Math.max(0,18-arrow)*3+Math.max(0,13-margin)*6+(collision?100:0)
+   if(cost<best){best=cost;position=[px,py]}
+  }
+ }
+ return position
+}
 class ServiceGraph {
+ static nodeKey=nodeKey
+ static inventory=inventory
  constructor(root,data,initial=[],config={}){
   this.graphId=++graphSequence
   this.root=root
   Object.assign(this,inventory(data))
   this.cards=new Map()
+  this.legacyKeys=new Map()
+  if(typeof config?.legacyKey==='function'){
+   for(const node of this.nodes.values()){
+    const old=config.legacyKey(node)
+    this.legacyKeys.set(old,this.legacyKeys.has(old)?null:node.id)
+   }
+  }
   this.selected=new Set()
   this.x=this.y=0
   this.z=1
@@ -255,6 +381,13 @@ class ServiceGraph {
    }
   }
   this.search()
+  if(this.diagnostics.length){
+   const issues=el(this.header,'details','sg-issues')
+   el(issues,'summary','','⚠ '+this.diagnostics.length)
+   const list=el(issues,'div','')
+   for(const item of this.diagnostics)el(list,'p','','Line '+item.line+(item.source?' · '+item.source:'')+' — '+item.message)
+   this.header.addEventListener('focusin',e=>{if(!issues.contains(e.target))issues.open=false})
+  }
   this.counter=el(this.header,'span','sg-count')
   this.clear=button(this.header,'trash','Clear desktop',()=>this.remove(this.cards.keys()))
   el(this.clear,'span','','Clear')
@@ -662,7 +795,74 @@ class ServiceGraph {
    parts.push('</g>')
   }
   this.svg.innerHTML=parts.join('')
+  this.renderNotes(routes)
  }
+ renderNotes(routes){
+  const visible=new Set(),occupied=[]
+  for(const edge of routes){
+   const {pair}=edge
+   if(!pair.notes.length)continue
+   visible.add(pair)
+   if(!pair.badge){
+    const badge=pair.badge=el(this.world,'button','sg-note')
+    badge.type='button'
+    const bubble=el(badge,'span','sg-bubble')
+    bubble.innerHTML=icon('comment')
+    if(pair.notes.length>1)el(bubble,'small','',pair.notes.length)
+    const preview=pair.notes.map(n=>commentPreview(n.text))
+    const hasPreview=preview.some((text,i)=>text!==pair.notes[i].text)
+    const content=el(badge,'span','sg-note-body')
+    const update=()=>{
+     const mode=pair.mode||0
+     badge.classList.toggle('open',!!mode)
+     badge.setAttribute('aria-expanded',String(!!mode))
+     badge.setAttribute('aria-label',['Show comments','Show full comments','Collapse comments'][mode])
+     content.hidden=!mode
+     content.replaceChildren()
+     if(mode)pair.notes.forEach((n,i)=>{
+      const row=el(content,'span','sg-note-row',mode===1?preview[i]:n.text)
+      if(mode===2&&n.source)el(row,'small','',n.source)
+     })
+     this.positionNote(badge)
+    }
+    badge.onclick=()=>{
+     pair.mode=pair.mode===2?0:pair.mode===1||!hasPreview?2:1
+     update()
+    }
+    update()
+   }
+   const [x,y]=notePosition(edge,this.z,occupied)
+   occupied.push([x,y])
+   const badge=pair.badge
+   badge.style.left=x+'px'
+   badge.style.top=y+'px'
+   badge.style.transform='translate(-50%,-50%) scale('+1/this.z+')'
+   badge.style.setProperty('--c',colors[edge.a.kind])
+   this.positionNote(badge)
+  }
+  for(const pair of this.edges){
+   if(pair.badge&&!visible.has(pair)){
+    pair.badge.remove()
+    pair.badge=null
+    pair.mode=0
+   }
+  }
+ }
+ positionNote(badge){
+  if(!badge.classList.contains('open'))return
+  const body=badge.lastElementChild
+  const x=this.x+parseFloat(badge.style.left)*this.z
+  const y=this.y+parseFloat(badge.style.top)*this.z
+  const {clientWidth:w,clientHeight:h}=this.stage
+  body.style.maxWidth=Math.max(80,w-20)+'px'
+  body.style.maxHeight=Math.max(60,h-36)+'px'
+  const width=body.offsetWidth,height=body.offsetHeight
+  const left=Math.max(6,Math.min(w-width-6,x-width/2))
+  const top=y+height+22<=h?y+16:Math.max(6,y-height-16)
+  body.style.left=left-x+11+'px'
+  body.style.top=top-y+11+'px'
+ }
+
  select(ids){
   this.selected=new Set(ids)
   for(const [id,c] of this.cards)c.elem.classList.toggle('chosen',this.selected.has(id))
@@ -776,7 +976,7 @@ class ServiceGraph {
   try{if(location.hash.startsWith('#sg='))state=JSON.parse(decodeURIComponent(location.hash.slice(4)))}catch{}
   const ok=Array.isArray(state)&&Array.isArray(state[3])&&state.slice(0,3).every(Number.isFinite)&&state[2]>=.05&&state[2]<=2.5
   for(const row of ok?state[3]:initial){
-   if(Array.isArray(row)&&Number.isFinite(row[1])&&Number.isFinite(row[2])&&[0,1,2].includes(row[3]))this.add(...row.slice(0,4))
+   if(Array.isArray(row)&&Number.isFinite(row[1])&&Number.isFinite(row[2])&&[0,1,2].includes(row[3]))this.add(this.legacyKeys.get(row[0])??row[0],row[1],row[2],row[3])
   }
   this.select([])
   if(ok){[this.x,this.y,this.z]=state;this.draw(false)}
@@ -802,7 +1002,7 @@ class ServiceGraph {
    if(!e.target.closest('.sg-search,.sg-catalog'))this.dismiss()
   }
   stage.onwheel=e=>{
-   if(e.target.closest('.sg-search'))return
+   if(e.target.closest('.sg-search,.sg-note-body'))return
    e.preventDefault()
    const rect=stage.getBoundingClientRect()
    this.zoom(Math.exp(-e.deltaY*.0015),e.clientX-rect.left,e.clientY-rect.top)

@@ -95,6 +95,19 @@
 
 - [x] Darken card shadows in the light theme to improve contrast against the desktop. Preserve dark theme shadows.
 
+## JSON Lines and comments
+
+
+- [x] Show a small circular comment icon on the connection line as soon as it appears. No hover required. Clicking cycles short comments between icon and full text. For longer comments, cycle through icon, preview, full text and back to icon. End the preview at the first sentence boundary or after five words, whichever comes first. Add an ellipsis only when text is omitted. Skip the preview if it would show the full comment.
+
+- [x] Attach each standalone comment record to the exact line between two named connectors. Identify both nodes and both connectors. Keep comments off other lines sharing either endpoint. Resolve after matching the full inventory, retain multiple comments per line and flag unresolved references without creating connections.
+- [x] Evaluate (server, nodeName) as a replacement for nodeId across all record types. Confirm that reports share these values and define how to handle missing servers and duplicate names on one server.
+
+- [x] Emit each connector as a separate flat JSON Lines record with record, server, nodeName and name. Use the connector name as the unique key within its node. Omit connectorId. Keep node properties in separate rows and preserve address-based matching between nodes.
+- [x] Represent each proxy route as a separate record with record set to "proxy", server, nodeName, from and to. Resolve from and to by connector name within that node after all rows have been read.
+
+- [x] Support a JSON Lines inventory assembled by concatenating independent reports. Merge non-adjacent records for the same node before matching connections. Define identity, duplicate handling, conflict diagnostics and migration of the demo and format guide during review.
+
 ## Discussion
 
 Record new change requests here.

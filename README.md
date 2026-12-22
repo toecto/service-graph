@@ -1,6 +1,6 @@
 # Service Graph
 
-Serve the repository over local HTTP and open the demo directory. The demo reads its own services.json snapshot. No package installation or build step is required.
+Serve the repository over local HTTP and open the demo directory. The demo reads its own services.jsonl snapshot. No package installation or build step is required.
 
 For embedding, give the host element a height and load the stylesheet and classic script.
 
@@ -9,15 +9,15 @@ For embedding, give the host element a height and load the stylesheet and classi
 <div id="graph" style="height: 100vh"></div>
 <script src="src/service-graph.js"></script>
 <script>
-  fetch('demo/services.json').then(response => response.json()).then(nodes => {
+  fetch('demo/services.jsonl').then(response => response.text()).then(nodes => {
     const graph = new ServiceGraph(document.querySelector('#graph'), nodes, [
-      ['orders', 0, 0, 1]
+      [ServiceGraph.nodeKey('checkout-01', 'Order Service'), 0, 0, 1]
     ])
   })
 </script>
 ```
 
-The optional initial rows contain node ID, x, y and state (0 compact, 1 expanded, 2 full). The URL fragment takes priority. Use one instance per page. Call graph.destroy() before removing the host.
+The optional initial rows contain the node key, x, y and state (0 compact, 1 expanded, 2 full). The URL fragment takes priority. Use one instance per page. Call graph.destroy() before removing the host.
 
 ## Branding
 
@@ -39,6 +39,7 @@ When embedding the library, pass the parsed configuration as the optional fourth
 - External systems use orange labels and tinted headers. Hover over a truncated server name to see it in full. The type field selects the header icon, a cube for service or a terminal for process.
 - Click the Sort by label above the results to cycle fields. Use the adjacent arrow to reverse the order.
 - New catalog cards use free space near visible peers or the center. The camera moves only when needed. All recognized links to cards on the desktop appear automatically.
+- Click a comment icon on a line to cycle through a preview, the full text and the collapsed icon. Short comments skip the preview.
 - Hover over a connector for 200 ms to inspect it. Adding cards preserves zoom.
 - Drag the background to pan. Use the wheel to zoom and the framing button to fit.
 - Select multiple cards with Shift or drag a rectangle while holding Shift. Use Ctrl+A or Cmd+A inside the desktop to select all. Delete removes the selection.
@@ -47,6 +48,6 @@ When embedding the library, pass the parsed configuration as the optional fourth
 
 ## Data
 
-See the [services.json format guide](SERVICES_FORMAT.md) for field definitions, matching rules, proxy routes and file exchange examples. The [demo inventory](demo/services.json) contains the complete fixture. Use the optional subsystem property for a short group name. Use unique node IDs and connector IDs unique within each node. A proxy's forwardTo array refers to exit IDs in the same node. Use masks for file patterns. Direction is relative to the node. A listening endpoint can send data to a client that reads it.
+See the [services.jsonl format guide](SERVICES_FORMAT.md) for field definitions, matching rules, proxy routes and file exchange examples. The [demo inventory](demo/services.jsonl) contains the complete fixture.
 
-Use synthetic, credential-free addresses. The library treats descriptive fields as plain text. The fragment contains node IDs and layout, so choose non-sensitive IDs.
+Pass the raw JSON Lines text to the constructor. Each node is identified by its server and node name. Use the same spelling across reports. The URL fragment contains these values, so use only sanitized sample data. Call ServiceGraph.inventory(text) to inspect nodes, edges and diagnostics without rendering the desktop.
