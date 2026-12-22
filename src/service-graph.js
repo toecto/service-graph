@@ -4,6 +4,8 @@ const colors = {web:'#589eff', folder:'#ffb55c', socket:'#ae8bff', sftp:'#40d6b1
 const labels = {web:'HTTP',folder:'Folder',socket:'Socket',sftp:'SFTP',database:'Database',queue:'Queue',other:'Other'}
 const modes = ['Collapse','Show connectors','Show details']
 const paths = {
+ server:'M3 4h18v6H3zM3 14h18v6H3zM6 7h1m-1 10h1',
+ layout:'M3 3h7v7H3zM14 3h7v7h-7zM3 14h7v7H3zM14 14h7v7h-7z',
  copy:'M9 9h12v12H9zM5 15H3V3h12v2',
  check:'M4 12l5 5L20 6',
  save:'M4 3h12l5 5v13H3V3h1M7 3v6h9V3M7 21v-8h10v8',
@@ -211,6 +213,786 @@ function subsystemLabel(parent,n){
  label.title=n.external?'External system':'Internal system'
 }
 const WIDTH=268
+// Region padding includes the title strip above the first card.
+const PAD=16,TOP=46
+function footprint(c){
+ const pad=c.n?.server?PAD:0
+ return [c.x-pad,c.y-(pad?TOP:0),c.x+WIDTH+pad,c.y+c.elem.offsetHeight+pad]
+}
+function regionBounds(x,y,height){
+ return {left:x-PAD,top:y-TOP,right:x+WIDTH+PAD,bottom:y+height+PAD}
+}
+function clearUnion(a,b,obstacles){
+ const left=Math.min(a.left,b.left),top=Math.min(a.top,b.top)
+ const right=Math.max(a.right,b.right),bottom=Math.max(a.bottom,b.bottom)
+ if(obstacles.some(c=>c.left<right&&c.right>left&&c.top<bottom&&c.bottom>top))return null
+ return {left,top,right,bottom}
+}
+function cardBoxes(cards){
+ return [...cards.values()].map(c=>({card:c,server:c.n.server,left:c.x,top:c.y,
+  right:c.x+WIDTH,bottom:c.y+c.elem.offsetHeight}))
+}
+function serverRegions(cards){
+ const groups=[],boxes=cardBoxes(cards)
+ // Consider every card as a blocker before merging, independent of insertion order.
+ boxes.sort((a,b)=>a.left-b.left||a.top-b.top||a.card.id.localeCompare(b.card.id))
+ for(const box of boxes){
+  const {card,server}=box
+  if(!server)continue
+  const region={server,cards:[card],...regionBounds(box.left,box.top,box.bottom-box.top)}
+  const others=boxes.filter(c=>c.server!==server)
+  for(let i=groups.length-1;i>=0;i--){
+   const g=groups[i]
+   if(g.server!==server)continue
+   const bounds=clearUnion(region,g,others)
+   if(!bounds)continue
+   Object.assign(region,bounds)
+   region.cards.push(...g.cards)
+   groups.splice(i,1)
+  }
+  region.area=(region.right-region.left)*(region.bottom-region.top)
+  groups.push(region)
+ }
+ return groups.sort((a,b)=>b.area-a.area)
+}
+// Build layers from regularized ranks. Cycles converge without reversing any ports.
+function serverOrder(groups,links){
+ for(const group of groups){group.rank=0;group.peers=[]}
+ for(const {a,b} of links){a.peers.push(b);b.peers.push(a)}
+ for(let pass=0;pass<10;pass++){
+  for(const group of groups)group.sum=0
+  for(const {a,b} of links){a.sum+=b.rank-1;b.sum+=a.rank+1}
+  for(const group of groups)group.rank=group.sum/(group.peers.length+.5)
+ }
+ return groups.slice().sort((a,b)=>a.rank-b.rank||b.peers.length-a.peers.length)
+}
+function serverLayers(order,count){
+ const layers=[]
+ let remaining=order.reduce((sum,c)=>sum+c.h+96,0),index=0
+ for(let k=count;k>0;k--){
+  const layer=[],target=remaining/k
+  let height=0
+  while(index<order.length-k+1){
+   const item=order[index]
+   if(k>1&&layer.length&&height+(item.h+96)/2>target)break
+   height+=item.h+96
+   item.column=layers.length
+   layer.push(item)
+   index++
+  }
+  remaining-=height
+  layers.push(layer)
+ }
+ return layers
+}
+function placeLayers(layers){
+ let x=0
+ for(const layer of layers){
+  let y=0,w=0
+  for(const group of layer){
+   group.x=x;group.y=y
+   w=Math.max(w,group.w)
+   y+=group.h+96
+  }
+  x+=w+164
+ }
+}
+// Barycenter sweeps use one vote per connection, including parallel links.
+function sweep(layers,forward){
+ for(const layer of forward?layers:layers.slice().reverse()){
+  for(const g of layer){
+   let sum=0,count=0
+   for(const peer of g.peers){
+    if(forward?peer.column<g.column:peer.column>g.column){
+     sum+=peer.y+peer.h/2
+     count++
+    }
+   }
+   g.center=count?sum/count:g.y+g.h/2
+  }
+  layer.sort((a,b)=>a.center-b.center)
+  placeLayers([layer])
+ }
+}
+function measureMembers(g){
+ let height=0
+ for(const column of g.columns){
+  let y=TOP
+  for(const item of column)y+=item.h+48
+  height=Math.max(height,y-48+PAD)
+ }
+ g.w=g.columns.length*(WIDTH+88)-88+2*PAD
+ g.h=height
+}
+function facePeers(group){
+ for(const item of group.items){
+  let dx=0,dy=0
+  for(const peer of item.external){
+   const x=peer.x+peer.w/2-group.x-group.w/2,y=peer.y+peer.h/2-group.y-group.h/2
+   const distance=Math.max(1,Math.hypot(x,y))
+   dx+=x/distance;dy+=y/distance
+  }
+  item.horizontal=dx+item.balance*.5
+  item.vertical=dy
+ }
+ const order=group.items.slice().sort((a,b)=>a.horizontal-b.horizontal)
+ group.columns=memberColumns(order,group.count)
+ for(const column of group.columns)column.sort((a,b)=>a.vertical-b.vertical)
+}
+function memberColumns(items,n){
+ return Array.from({length:n},(_,i)=>items.slice(Math.floor(items.length*i/n),Math.floor(items.length*(i+1)/n)))
+}
+
+// Sample the forward cubic and return bends cheaply during the search.
+// Both phases use the same geometric cost, independent of transport type.
+function sketch(link){
+ const {a,b}=link,x=a.x+a.w,y=a.y+(link.from??a.h/2),u=b.x,v=b.y+(link.to??b.h/2)
+ const mid=(y+v)/2,points=link.points
+ points.length=0
+ points.push(x,y)
+ if(u>x){
+  const dx=Math.max(42,(u-x)*.46)
+  for(let i=1;i<6;i++){
+   const t=i/6,s=1-t,f=t*t*(3-2*t)
+   points.push(x+(u-x)*f+3*s*t*(s-t)*dx,y+(v-y)*f)
+  }
+ }else{
+  const upper=a.y<b.y?a:b,lower=upper===a?b:a
+  const bottom=upper.y+upper.h
+  const lane=bottom<lower.y&&(mid<bottom+8||mid>lower.y-8)?(bottom+lower.y)/2:mid
+  points.push(x+52,(y+lane)/2,x,lane,u,lane,u-52,(lane+v)/2)
+ }
+ points.push(u,v)
+ link.left=Math.min(x,u)-(u>x?0:52)
+ link.right=Math.max(x,u)+(u>x?0:52)
+ link.top=Math.min(y,v)
+ link.bottom=Math.max(y,v)
+}
+function cutsItem(points,item){
+ const l=item.x,r=l+item.w,t=item.y,b=t+item.h
+ for(let i=2;i<points.length;i+=2){
+  const x=points[i-2],y=points[i-1],u=points[i],v=points[i+1]
+  if(Math.max(x,u)<=l||Math.min(x,u)>=r||Math.max(y,v)<=t||Math.min(y,v)>=b)continue
+  if(x===u||y===v)return true
+  const x1=(l-x)/(u-x),x2=(r-x)/(u-x),y1=(t-y)/(v-y),y2=(b-y)/(v-y)
+  if(Math.max(Math.min(x1,x2),Math.min(y1,y2))<Math.min(Math.max(x1,x2),Math.max(y1,y2)))return true
+ }
+ return false
+}
+function intersections(p,q){
+ let hits=0
+ for(let i=2;i<p.length;i+=2){
+  const x=p[i-2],y=p[i-1],dx=p[i]-x,dy=p[i+1]-y
+  for(let j=2;j<q.length;j+=2){
+   const a=q[j-2],b=q[j-1],ex=q[j]-a,ey=q[j+1]-b
+   const det=dx*ey-dy*ex
+   if(!det){
+    if(!dy&&!ey&&y===b&&Math.min(Math.max(x,p[i]),Math.max(a,q[j]))>Math.max(Math.min(x,p[i]),Math.min(a,q[j])))hits+=.5
+    continue
+   }
+   const t=((a-x)*ey-(b-y)*ex)/det,s=((a-x)*dy-(b-y)*dx)/det
+   if(t>0&&t<=1&&s>0&&s<=1&&(i<p.length-2||t<1)&&(j<q.length-2||s<1))hits++
+  }
+ }
+ return hits
+}
+// One blocked card costs slightly more than a crossing. Direction matters
+// less, and length and footprint break ties only.
+const blockedCost=1.2
+function layoutScore(items,links,aspect,best,preference=null,imbalance=0){
+ let blocked=0,hits=0,backward=0,loops=0,bends=0,length=0,width=0,height=0
+ for(const c of items){
+  width=Math.max(width,c.x+c.w)
+  height=Math.max(height,c.y+c.h)
+ }
+ for(const link of links){
+  sketch(link)
+  const {left,right,top,bottom,a,b,points}=link
+  for(const c of items){
+   if(c===a||c===b||c.x>=right||c.x+c.w<=left||c.y>=bottom||c.y+c.h<=top)continue
+   if(cutsItem(points,c)&&++blocked*blockedCost>best[0])return null
+  }
+  if(a.x+a.w>b.x){
+   backward++
+   if(a.group&&a.group===b.group)loops++
+  }else if(bottom-top>.5)bends++
+  length+=right-left+bottom-top
+ }
+ for(let i=0;i<links.length;i++){
+  const p=links[i]
+  for(let j=0;j<i;j++){
+   const q=links[j]
+   if(p.left>q.right||p.right<q.left||p.top>q.bottom||p.bottom<q.top)continue
+   hits+=intersections(p.points,q.points)
+  }
+  if(blocked*blockedCost+hits>best[0])return null
+ }
+ const penalty=blocked*blockedCost+hits+backward*.7+loops*.2+imbalance
+ // During local moves, allow a modest bend to replace a much longer straight run.
+ const shape=preference===null?bends:length+120*bends+preference
+ const cost=[penalty,backward,shape,length,Math.max(width/aspect,height),width*height]
+ for(let i=0;i<cost.length;i++)if(cost[i]!==best[i])return cost[i]<best[i]?cost:null
+ return null
+}
+// Retain only improving exchanges. Each candidate is packed without overlaps.
+function improveOrder(layers,accept,deadline){
+ let changed=false
+ for(let i=0;i<layers.length;i++){
+  const col=layers[i]
+  for(let j=0;j<col.length;j++){
+   for(let m=i;m<Math.min(i+2,layers.length);m++){
+    const other=layers[m]
+    for(let k=m===i?j+1:0;k<other.length;k++){
+     if(performance.now()>=deadline)return changed
+     const a=col[j],b=other[k]
+     col[j]=b;other[k]=a
+     if(accept())changed=true
+     else{col[j]=a;other[k]=b}
+    }
+   }
+  }
+ }
+ return changed
+}
+function layoutModel(cards,edges){
+ const servers=new Map(),members=new Map(),external=[],links=[]
+ for(const card of cards.values()){
+  const key=card.n.server||card
+  if(!servers.has(key))servers.set(key,{items:[]})
+  const group=servers.get(key)
+  const item={card,group,x:card.x,y:card.y,w:WIDTH,h:card.elem.offsetHeight,external:[],balance:0}
+  group.items.push(item)
+  members.set(card.id,item)
+ }
+ const groups=[...servers.values()],items=[...members.values()]
+ for(const [source,target] of edges){
+  const a=members.get(source.node.id),b=members.get(target.node.id)
+  if(!a||!b||a===b)continue
+  const offset=(item,port)=>item.card.mode?port.elem.offsetTop+port.elem.offsetHeight/2:item.h/2
+  links.push({a,b,from:offset(a,source),to:offset(b,target),points:[]})
+  if(a.group===b.group){a.balance--;b.balance++;continue}
+  a.external.push(b.group);b.external.push(a.group)
+  external.push({a:a.group,b:b.group,points:[]})
+ }
+ return {groups,items,links,external,members}
+}
+// Try port alignment in the free space inside each region. Moving a whole
+// column keeps its vertical gaps intact and the server connected.
+function alignPorts(groups,items,links,aspect,deadline){
+ function movableColumn(c,dy){
+  const g=c.group,col=g.columns.find(column=>column.includes(c))
+  const last=col[col.length-1]
+  if(col[0].y+dy<g.y+TOP||last.y+last.h+dy>g.y+g.h-PAD)return null
+  return col
+ }
+ // Seed direct internal runs before checking which upstream cards need
+ // to shift. The entire trial is scored again against the previous layout.
+ for(const {a,b,from,to} of links){
+  if(a.group!==b.group||a.x>=b.x)continue
+  const dy=b.y+to-a.y-from
+  for(const [c,delta] of [[a,dy],[b,-dy]]){
+   const col=movableColumn(c,delta)
+   if(!col)continue
+   for(const member of col)member.y+=delta
+   break
+  }
+ }
+ let score=layoutScore(items,links,aspect,[Infinity])
+ function tryMove(members,dx,dy){
+  if(!dx&&!dy)return false
+  for(const c of members){c.x+=dx;c.y+=dy}
+  const next=layoutScore(items,links,aspect,score)
+  if(next){score=next;return true}
+  for(const c of members){c.x-=dx;c.y-=dy}
+  return false
+ }
+ function moveServer(g,x,y){
+  if(groups.some(h=>h!==g&&x<h.x+h.w+32&&x+g.w+32>h.x&&y<h.y+h.h+32&&y+g.h+32>h.y))return
+  if(tryMove(g.items,x-g.x,y-g.y)){g.x=x;g.y=y}
+ }
+ // A connection into a later column can run through the first column.
+ // Offer its upstream group space above or below the receiving region.
+ for(const link of links){
+  if(performance.now()>=deadline)return score
+  const {a,b}=link,source=a.group,target=b.group
+  if(source===target||b.x<=target.x+PAD)continue
+  sketch(link)
+  if(!target.items.some(c=>c!==b&&cutsItem(link.points,c)))continue
+  const x=target.x
+  moveServer(source,x,target.y-source.h-40)
+  moveServer(source,x,target.y+target.h+40)
+ }
+ for(const internal of [true,false]){
+  for(const {a,b,from,to} of links){
+   if(performance.now()>=deadline)return score
+   if((a.group===b.group)!==internal||a.x+WIDTH>=b.x)continue
+   for(const [c,dy] of [[a,b.y+to-a.y-from],[b,a.y+from-b.y-to]]){
+    if(Math.abs(a.y+from-b.y-to)<.5)break
+    const column=movableColumn(c,dy)
+    if(column&&tryMove(column,0,dy))break
+    if(!internal)moveServer(c.group,c.group.x,c.group.y+dy)
+   }
+  }
+ }
+ return score
+}
+// Refine the winning layout without rebuilding the other layers.
+function refineNeighborhood(groups,items,links,aspect,deadline){
+ function measure(g){
+  g.x=Math.min(...g.items.map(c=>c.x))-PAD
+  g.y=Math.min(...g.items.map(c=>c.y))-TOP
+  g.w=Math.max(...g.items.map(c=>c.x+c.w))+PAD-g.x
+  g.h=Math.max(...g.items.map(c=>c.y+c.h))+PAD-g.y
+ }
+ function shift(g,x,y){
+  for(const c of g.items){c.x+=x-g.x;c.y+=y-g.y}
+  g.x=x;g.y=y
+ }
+ function conflicts(g,x,y){
+  return groups.filter(h=>g!==h&&x<h.x+h.w+32&&x+g.w+32>h.x&&y<h.y+h.h+32&&y+g.h+32>h.y)
+ }
+ for(const c of items){c.x=c.card.x;c.y=c.card.y}
+ for(const g of groups)measure(g)
+ let best=layoutScore(items,links,aspect,[Infinity],0)
+ function accept(){
+  const score=layoutScore(items,links,aspect,best,0)
+  if(!score)return false
+  best=score
+  return true
+ }
+ // Try unfolding a return link and displacing its immediate blockers as a unit.
+ for(const {a,b,from,to} of links){
+  if(performance.now()>=deadline)return
+  const g=a.group
+  if(g!==b.group||a.x<b.x||a===b)continue
+  for(const [c,x,y] of [[a,b.x-WIDTH-88,b.y+to-from],[b,a.x+WIDTH+88,a.y+from-to]]){
+   if(g.items.some(p=>p!==c&&Math.abs(x-p.x)<WIDTH+32&&y<p.y+p.h+32&&y+c.h+32>p.y))continue
+   const oldX=c.x,oldY=c.y
+   c.x=x;c.y=y
+   measure(g)
+   const blocked=conflicts(g,g.x,g.y)
+   let kept=!blocked.length&&accept()
+   if(blocked.length===1){
+    const h=blocked[0],ox=h.x,oy=h.y
+    for(const top of [g.y-h.h-40,g.y+g.h+40]){
+     if(conflicts(h,x-PAD,top).length)continue
+     shift(h,x-PAD,top)
+     if(accept()){kept=true;break}
+     shift(h,ox,oy)
+    }
+   }
+   if(kept)break
+   c.x=oldX;c.y=oldY
+   measure(g)
+  }
+ }
+ // A peripheral server can leave its layer and move into a gap beside its peer.
+ for(const g of groups.slice().sort((a,b)=>a.peers.length-b.peers.length)){
+  if(performance.now()>=deadline)return
+  if(!g.peers.length)continue
+  for(const {a,b,from,to} of links){
+   if(a.group===b.group||a.group!==g&&b.group!==g)continue
+   const left=a.group===g,peer=left?b.group:a.group
+   const x=left?peer.x-g.w-96:peer.x+peer.w+96
+   const y=g.y+(left?1:-1)*(b.y+to-a.y-from)
+   const ys=new Set([y,g.y,peer.y])
+   for(const h of conflicts(g,x,y)){
+    ys.add(h.y+h.h+40)
+    ys.add(h.y-g.h-40)
+   }
+   for(const top of ys){
+    if(performance.now()>=deadline)return
+    if(conflicts(g,x,top).length)continue
+    const ox=g.x,oy=g.y
+    shift(g,x,top)
+    if(!accept())shift(g,ox,oy)
+   }
+  }
+ }
+ // Close empty strips left behind by moved servers, preserving internal geometry.
+ for(const right of groups.slice().sort((a,b)=>a.x-b.x)){
+  if(performance.now()>=deadline)return
+  const tail=groups.filter(g=>g.x>=right.x)
+  const edge=Math.max(...groups.filter(g=>g.x<right.x).map(g=>g.x+g.w))
+  const gap=right.x-edge
+  if(!Number.isFinite(gap)||gap<=164)continue
+  const initial=tail.map(g=>[g.x,g.y])
+  let dx=0,dy=0
+  for(const fraction of [1,.75,.5,.25])for(const offset of [0,-80,80]){
+   if(performance.now()>=deadline)break
+   const delta=(gap-164)*fraction
+   tail.forEach((g,i)=>shift(g,initial[i][0]-delta,initial[i][1]+offset))
+   if(accept()){dx=delta;dy=offset}
+  }
+  tail.forEach((g,i)=>shift(g,initial[i][0]-dx,initial[i][1]+dy))
+ }
+}
+function arrangeCards(cards,edges,aspect,finish){
+ const deadline=finish-70
+ const {groups,items,links,external}=layoutModel(cards,edges)
+ // Estimate server extents without assigning individual cards to slots.
+ for(const g of groups){
+  const n=g.items.length,total=g.items.reduce((s,c)=>s+c.h+48,0)
+  g.count=Math.min(n,Math.max(1,Math.round(Math.sqrt(total/(WIDTH+88)))))
+  g.w=g.count*(WIDTH+88)-88+2*PAD
+  g.h=TOP+PAD+total/g.count-48
+ }
+ const order=serverOrder(groups,external)
+ const ideal=Math.max(1,Math.round(Math.sqrt(groups.length*aspect)))
+ // Avoid a single tall stack that hides many links in the same return lane.
+ const minimum=external.length?Math.min(4,groups.length,Math.ceil(Math.sqrt(groups.length)+.25)):1
+ const start=performance.now(),serverEnd=start+(deadline-start)*.32
+ let layers,best=[Infinity]
+ for(const n of new Set([Math.min(ideal,groups.length),minimum,ideal+2,ideal-2])){
+  if(n<minimum||n>groups.length||layers&&performance.now()>=serverEnd)continue
+  const candidate=serverLayers(order,n)
+  placeLayers(candidate)
+  for(let pass=0;pass<5;pass++){
+   if(pass)sweep(candidate,pass%2===1)
+   placeLayers(candidate)
+   const score=layoutScore(groups,external,aspect,best)
+   if(score){
+    best=score
+    layers=candidate.map(col=>col.slice())
+   }
+  }
+ }
+ function acceptServers(){
+  placeLayers(layers)
+  const score=layoutScore(groups,external,aspect,best)
+  if(score)best=score
+  return !!score
+ }
+ if(external.length)improveOrder(layers,acceptServers,serverEnd)
+ placeLayers(layers)
+ for(const g of groups)facePeers(g)
+ function position(){
+  for(const g of groups)measureMembers(g)
+  placeLayers(layers)
+  for(const g of groups)for(const [i,column] of g.columns.entries()){
+   let y=g.y+TOP
+   for(const item of column){
+    item.x=g.x+PAD+i*(WIDTH+88)
+    item.y=y
+    y+=item.h+48
+   }
+  }
+ }
+ best=[Infinity]
+ function accept(){
+  position()
+  const score=layoutScore(items,links,aspect,best)
+  if(score)best=score
+  return !!score
+ }
+ accept()
+ // Revisit both levels with actual port positions, keeping the best layout.
+ for(let pass=0;pass<3&&links.length&&performance.now()<deadline;pass++){
+  let changed=false
+  const limit=pass?deadline:start+(deadline-start)*.68
+  for(const g of groups){
+   if(g.items.length<2||performance.now()>=limit)continue
+   if(!pass){
+    for(const n of new Set([1,2,g.count+1])){
+     if(n>g.items.length||n===g.columns.length)continue
+     const old=g.columns
+     g.columns=memberColumns(old.flat(),n)
+     if(accept())changed=true
+     else g.columns=old
+    }
+   }
+   if(improveOrder(g.columns,accept,limit))changed=true
+  }
+  if(groups.length>1&&improveOrder(layers,accept,deadline))changed=true
+  if(!changed)break
+ }
+ // Explore wider alternatives as complete layouts: changing width and
+ // shifting connected peers may only be beneficial when done together.
+ function refine(){
+  position()
+  const score=alignPorts(groups,items,links,aspect,deadline)
+  const difference=score.findIndex((value,i)=>value!==best[i])
+  if(difference<0||score[difference]>=best[difference])return false
+  best=score
+  remember()
+  return true
+ }
+ function remember(){
+  for(const {card,x,y} of items){card.x=x;card.y=y}
+ }
+ position()
+ remember()
+ if(!links.length)return
+ if(performance.now()<deadline)refine()
+ for(const g of groups){
+  if(performance.now()>=deadline)break
+  if(g.columns.length===g.items.length||!g.items.some(c=>c.balance))continue
+  const old=g.columns
+  const order=g.items.slice().sort((a,b)=>a.balance-b.balance||a.horizontal-b.horizontal)
+  g.columns=memberColumns(order,old.length+1)
+  if(!refine())g.columns=old
+ }
+ refineNeighborhood(groups,items,links,aspect,finish)
+ remember()
+}
+// Find a single link separating two substantial flows. Count parallel links
+// independently, and never split a server between the two sides.
+function flowSplit(groups,links,deadline){
+ const external=links.filter(e=>e.a.group!==e.b.group)
+ const adjacent=new Map(groups.map(g=>[g,[]]))
+ for(const edge of external){
+  adjacent.get(edge.a.group).push(edge)
+  adjacent.get(edge.b.group).push(edge)
+ }
+ function reach(root,skip){
+  const seen=new Set([root])
+  for(const g of seen)for(const edge of adjacent.get(g)){
+   if(edge===skip)continue
+   if(edge.a.group===g)seen.add(edge.b.group)
+   if(edge.b.group===g)seen.add(edge.a.group)
+  }
+  return seen
+ }
+ let best=null,balance=0
+ for(const edge of external){
+  if(performance.now()>=deadline)break
+  const up=reach(edge.a.group,edge)
+  if(up.has(edge.b.group)||up.size<2)continue
+  const down=reach(edge.b.group,edge)
+  if(down.size<2||up.size+down.size!==groups.length)continue
+  const size=Math.min(up.size,down.size)
+  if(size>balance){best={edge,up:[...up],down:[...down]};balance=size}
+ }
+ return best
+}
+function flowBox(items){
+ const l=Math.min(...items.map(c=>c.x))-PAD,t=Math.min(...items.map(c=>c.y))-TOP
+ const r=Math.max(...items.map(c=>c.x+c.w))+PAD,b=Math.max(...items.map(c=>c.y+c.h))+PAD
+ return {l,t,r,b,w:r-l,h:b-t}
+}
+function moveFlow(items,dx,dy){
+ for(const c of items){c.x+=dx;c.y+=dy}
+}
+// Spread a source, intermediate and sink across three columns. Leave the
+// upper lane clear for the direct link and sort feeders by destination port.
+function staggerFlow(groups,links){
+ const hub=groups.find(g=>g.items.length===3&&g.items.some(c=>c.balance<=-2)&&g.items.some(c=>c.balance>=2))
+ if(!hub)return false
+ const ordered=hub.items.slice().sort((a,b)=>a.balance-b.balance)
+ const [first,middle,last]=ordered
+ if(middle.balance!==0)return false
+ const feed=links.filter(e=>e.b===middle&&e.a.group!==hub&&groups.includes(e.a.group))
+ const peers=[...new Set(feed.sort((a,b)=>a.to-b.to).map(e=>e.a.group))]
+ if(peers.length!==groups.length-1)return false
+ middle.x=first.x+WIDTH+128
+ middle.y=first.y+first.h+48
+ last.x=middle.x+WIDTH+148
+ last.y=first.y+(first.h-last.h)/2
+ let y=middle.y-80
+ for(const peer of peers){
+  const rows=feed.filter(e=>e.a.group===peer)
+  const rank=c=>rows.find(e=>e.a===c)?.to??Infinity
+  for(const c of peer.items.slice().sort((a,b)=>rank(a)-rank(b))){
+   c.x=first.x-WIDTH-128
+   c.y=y
+   y+=c.h+48
+  }
+  y+=TOP+PAD
+ }
+ return true
+}
+// Evaluate a small set of complete alternatives with the rendered paths.
+// This includes the short detours the cheaper ranking pass cannot see.
+function polishLayout(cards,edges,w,h,deadline){
+ const {groups,items,links}=layoutModel(cards,edges)
+ if(!links.length||performance.now()>=deadline)return
+ const positions=()=>items.map(c=>[c.x,c.y])
+ const restore=state=>items.forEach((c,i)=>{[c.x,c.y]=state[i]})
+ let winner=positions(),best=Infinity
+ function evaluate(){
+  if(performance.now()>=deadline)return
+  const boxes=groups.map(g=>flowBox(g.items))
+  for(const [i,a] of boxes.entries())for(let j=0;j<i;j++){
+   const b=boxes[j]
+   if(a.l<b.r+28&&b.l<a.r+28&&a.t<b.b+28&&b.t<a.b+28)return
+  }
+  const box=flowBox(items)
+  const zoom=Math.max(.05,Math.min(1.15,w/box.w,h/box.h))
+  for(const c of items){c.card.x=c.x;c.card.y=c.y}
+  const routes=layoutRoutes(edges,cards,zoom,new Map())
+  let cost=0,length=0
+  for(const [i,e] of routes.entries()){
+   if(performance.now()>=deadline)return
+   for(let j=0;j<i;j++)cost+=crossings(e,routes[j],zoom).length
+   for(const c of items){
+    if(c.card.n===e.a.node||c.card.n===e.b.node)continue
+    if(cutsBox(e.points,[c.x,c.y,c.x+c.w,c.y+c.h]))cost+=blockedCost
+   }
+   if(e.start[0]>e.end[0])cost+=.7
+   for(let j=1;j<e.points.length;j++){
+    const [x,y]=e.points[j-1],[u,v]=e.points[j]
+    length+=Math.hypot(u-x,v-y)
+   }
+   if(cost>best)return
+  }
+  cost+=.45/zoom+length/(WIDTH*links.length*6)
+  if(cost<best){best=cost;winner=positions()}
+ }
+ evaluate()
+ const original=winner
+ const split=flowSplit(groups,links,deadline)
+ if(split){
+  const {edge,up,down}=split
+  const upper=up.flatMap(g=>g.items),lower=down.flatMap(g=>g.items)
+  for(const stagger of [true,false]){
+   restore(original)
+   if(stagger&&!staggerFlow(down,links))continue
+   const base=positions()
+   // Clear the outgoing side of the bridge by lifting the other destinations.
+   for(const lift of [true,false]){
+    restore(base)
+    if(lift){
+     const flank=up.filter(g=>g.items.every(c=>c.x>edge.a.x+WIDTH)).flatMap(g=>g.items)
+     if(!flank.length)continue
+     moveFlow(flank,0,edge.a.y+edge.from-40-flowBox(flank).b)
+    }
+    const a=flowBox(upper),b=flowBox(lower)
+    const dx=(a.l+a.r-b.l-b.r)/2,dy=a.b+100-b.t
+    const seed=positions()
+    for(const [x,y] of [[dx,dy],[dx+160,dy],[dx-160,dy],[a.r+120-b.l,a.t-b.t],[a.r+96-b.l,a.t+a.h/2-b.t]]){
+     if(performance.now()>=deadline)break
+     restore(seed)
+     moveFlow(lower,x,y)
+     evaluate()
+    }
+   }
+  }
+ }else if(staggerFlow(groups,links)){
+  evaluate()
+ }
+ // Let a card with a return link step outside its column, even when the
+ // rest of its server stays put. Test real routes before keeping the move.
+ for(const {a,b,from,to} of links){
+  if(performance.now()>=deadline)break
+  restore(winner)
+  if(a.group!==b.group||a.x<b.x)continue
+  const group=a.group.items
+  const sides=flowBox(group)
+  for(const [c,x,y] of [[b,sides.r+100,a.y+from-to],[a,sides.l-WIDTH-100,b.y+to-from]]){
+   for(const offset of [0,-c.h-40,c.h+40]){
+    if(performance.now()>=deadline)break
+    restore(winner)
+    c.x=x;c.y=y+offset
+    if(group.some(p=>c!==p&&Math.abs(c.x-p.x)<WIDTH+32&&c.y<p.y+p.h+32&&p.y<c.y+c.h+32))continue
+    evaluate()
+   }
+  }
+ }
+ restore(winner)
+ for(const c of items){c.card.x=c.x;c.card.y=c.y}
+}
+// The final flow placement can undo earlier port alignment. Try the smallest
+// vertical corrections first, checking the actual routed paths after each move.
+function straightenPorts(cards,edges,w,h,deadline){
+ if(performance.now()>=deadline||cards.size<2)return
+ const {groups,members,links}=layoutModel(cards,edges)
+ if(!links.length)return
+ function measure(){
+  const bounds=[...cards.values()].map(footprint)
+  const width=Math.max(...bounds.map(b=>b[2]))-Math.min(...bounds.map(b=>b[0]))
+  const height=Math.max(...bounds.map(b=>b[3]))-Math.min(...bounds.map(b=>b[1]))
+  const zoom=Math.max(.05,Math.min(1.15,w/width,h/height))
+  const regions=serverRegions(cards)
+  const routes=layoutRoutes(edges,cards,zoom,new Map(),regions)
+  const boxes=[...members.values()].map(c=>[c.x,c.y,c.x+c.w,c.y+c.h])
+  // Compare headers by server even when the regions change drawing order.
+  regions.sort((a,b)=>a.server.localeCompare(b.server))
+  for(const g of regions)boxes.push([g.left,g.top,g.right,g.top+30])
+  return routes.map((r,i)=>{
+   const straight=r.start[1]===r.end[1]&&r.bounds[3]-r.bounds[1]<1e-6
+   const hits=[]
+   for(let j=0;j<i;j++)hits.push(crossings(r,routes[j],zoom).length)
+   const blocked=boxes.map(box=>cutsBox(r.points,box))
+   return {r,straight,hits,blocked}
+  })
+ }
+ function fits(moving){
+  const group=moving[0].group
+  for(const a of moving)for(const b of group.items){
+   if(moving.includes(b)||Math.abs(a.x-b.x)>=WIDTH+32)continue
+   if(a.y<b.y+b.h+32&&b.y<a.y+a.h+32)return false
+  }
+  const a=flowBox(group.items)
+  return groups.every(g=>{
+   if(g===group)return true
+   const b=flowBox(g.items)
+   return a.l>=b.r+28||b.l>=a.r+28||a.t>=b.b+28||b.t>=a.b+28
+  })
+ }
+ let current=measure()
+ const gap=i=>current[i].r.end[1]-current[i].r.start[1]
+ const order=current.map((_,i)=>i).sort((i,j)=>Math.abs(gap(i))-Math.abs(gap(j)))
+ for(const i of order){
+  if(performance.now()>=deadline)return
+  const {r}=current[i],dy=gap(i)
+  if(!dy||Math.abs(dy)>48||r.start[0]>=r.end[0])continue
+  const a=members.get(r.a.node.id),b=members.get(r.b.node.id)
+  const trials=[[[a],dy],[[b],-dy]]
+  if(a.group!==b.group){
+   if(a.group.items.length>1)trials.push([a.group.items,dy])
+   if(b.group.items.length>1)trials.push([b.group.items,-dy])
+  }
+  for(const [moving,delta] of trials){
+   if(performance.now()>=deadline)return
+   for(const c of moving){c.y+=delta;c.card.y=c.y}
+   if(fits(moving)){
+    const next=measure()
+    if(next[i].straight&&next.every((path,k)=>{
+     const old=current[k]
+     return (!old.straight||path.straight)&&
+      path.hits.every((count,j)=>count<=old.hits[j])&&
+      path.blocked.every((hit,j)=>!hit||old.blocked[j])
+    })){
+     current=next
+     break
+    }
+   }
+   for(const c of moving){c.y-=delta;c.card.y=c.y}
+  }
+ }
+}
+function arrangeNotes(notes,routes,regions,cards){
+ const blocked=regions.map(g=>[g.left,g.top,g.right,g.bottom])
+ for(const card of cards.values())if(!card.n.server)blocked.push(footprint(card))
+ for(const {pair,marker:[x,y]} of routes){
+  const note=notes.get(pair)
+  if(!note)continue
+  const height=note.elem.offsetHeight
+  const left=x-WIDTH/2,top=y+20
+  let best=Infinity
+  // Slide along the nearest free edge, including the outer perimeter.
+  const xs=[left],ys=[top,y-20-height]
+  for(const [l,t,r,b] of blocked){xs.push(l-WIDTH-16,r+16);ys.push(t-height-16,b+16)}
+  for(const a of xs){
+   const obstacles=blocked.filter(([l,,r])=>a<r+12&&a+WIDTH>l-12)
+   for(const b of ys){
+    let cost=(left-a)**2+(y-b-height/2)**2
+    if(cost>=best||obstacles.some(([,t,,bottom])=>b<bottom+12&&b+height>t-12))continue
+    // Leave direct runs clear rather than forcing a detour around a note.
+    const box=[a-8,b-8,a+WIDTH+8,b+height+8]
+    for(const route of routes){
+     const [l,t,r,bottom]=route.bounds
+     if(r<box[0]||bottom<box[1]||l>box[2]||t>box[3])continue
+     if(cutsBox(route.points,box))cost+=WIDTH**2
+     if(cost>=best)break
+    }
+    if(cost<best){best=cost;note.x=a;note.y=b}
+   }
+  }
+  blocked.push(footprint(note))
+ }
+}
+
 // Sample the same cubic control points used by SVG to locate crossings.
 function traceCurve(edge,controls){
  let [x,y]=edge.start
@@ -258,7 +1040,7 @@ function crossings(lower,upper,zoom){
 }
 let graphSequence=0
 
-// Test sampled curves against padded comment bounds, including long straight runs.
+// Test sampled curves against rectangles, including long straight runs.
 function cutsBox(points,[l,t,r,b]){
  for(let i=1;i<points.length;i++){
   const [x,y]=points[i-1],[u,v]=points[i]
@@ -269,57 +1051,95 @@ function cutsBox(points,[l,t,r,b]){
  }
  return false
 }
-function avoidNotes(edge,boxes,cards,lanes,gap){
- if(!boxes.some(box=>cutsBox(edge.points,box)))return
+function avoidBlocks(edge,boxes,lanes,routes,zoom){
+ const spacing=Math.min(28,Math.max(8,10/zoom))
+ const [left,top,right,bottom]=edge.bounds
+ if(!boxes.some(box=>box[0]<right&&box[2]>left&&box[1]<bottom&&box[3]>top&&cutsBox(edge.points,box)))return
  const {start:[x,y],end:[u,v],mid}=edge
- const obstacles=[...boxes]
- for(const card of cards.values())obstacles.push([card.x,card.y,card.x+WIDTH,card.y+card.elem.offsetHeight])
+ // Cap the added travel, even if there is a free lane beyond the whole graph.
+ const extra=Math.min(640,180+Math.abs(x-u)*.6)
+ const minY=Math.min(y,v)-extra/2,maxY=Math.max(y,v)+extra/2
+ const minX=Math.min(x,u)-64,maxX=Math.max(x,u)+64
+ const obstacles=boxes.filter(([l,t,r,b])=>l<maxX&&r>minX&&t<maxY&&b>minY)
  const heights=new Set([mid])
- for(const [l,t,r,b] of obstacles){
-  if(l>Math.max(x,u)+60||r<Math.min(x,u)-60)continue
-  heights.add(t-10)
-  heights.add(b+10)
+ for(const [,t,,b] of obstacles){
+  for(const d of [18,18+spacing]){
+   if(t-d>=minY)heights.add(t-d)
+   if(b+d<=maxY)heights.add(b+d)
+  }
  }
  const ordered=[...heights].sort((a,b)=>Math.abs(a-mid)-Math.abs(b-mid))
- const offsets=[32,14,6,56]
- let best=null,score=Infinity
+ const offsets=[40,56,24,12,6]
+ const choices=[]
  for(const lane of ordered){
-  if(Math.abs(lane-mid)>score)break
-  // Try different exit lengths to turn in narrow gaps beside the ports.
+  if(choices.length===4)break
+  if(choices.some(c=>Math.abs(c.lane-lane)<spacing))continue
+  let best=null,score=Infinity
+  // Check the two exit stems before sampling rounded corners.
   const exits=(px,py,sign)=>offsets.map(d=>px+sign*d).filter(turn=>
-   !obstacles.some(box=>cutsBox([[px,py],[turn,py],[turn,lane]],box)))
+   !obstacles.some(([l,t,r,b])=>
+    (py>t&&py<b&&Math.min(px,turn)<r&&Math.max(px,turn)>l)||
+    (turn>l&&turn<r&&Math.min(py,lane)<b&&Math.max(py,lane)>t)))
   const starts=exits(x,y,1),ends=exits(u,v,-1)
   for(const a of starts)for(const b of ends){
    const lo=Math.min(a,b),hi=Math.max(a,b)
    if(hi-lo<12||obstacles.some(([l,t,r,h])=>lane>t&&lane<h&&l<hi&&r>lo))continue
-   const overlap=lanes.some(run=>run.edge!==edge&&run.lo<hi&&run.hi>lo&&Math.abs(run.lane-lane)<gap)
-   const cost=Math.abs(lane-mid)+(overlap?80:0)+.2*(Math.abs(a-x-32)+Math.abs(u-b-32))
+   // Reserve at most two parallel runs in a corridor, regardless of protocol.
+   const nearby=lanes.filter(run=>run.edge!==edge&&run.lo<hi&&run.hi>lo&&
+    Math.abs(run.lane-lane)<spacing*2.5)
+   if(nearby.length>=2||nearby.some(run=>Math.abs(run.lane-lane)<spacing-.001))continue
+   const stem=nearby.length?56:40
+   const cost=Math.abs(lane-mid)+.2*(Math.abs(a-x-stem)+Math.abs(u-b-stem))
    if(cost>=score)continue
    const dir=Math.sign(b-a)
    const bend=(p,q,s)=>Math.min(18,Math.abs(p-q)/2,(hi-lo)/3,s)
    const f=bend(y,lane,a-x),g=bend(v,lane,u-b)
    const sy=Math.sign(lane-y),sv=Math.sign(v-lane)
-   const candidate={start:edge.start}
+   const candidate={start:edge.start,end:edge.end}
    traceCurve(candidate,[[a-f,y],[a,y,a,y,a,y+sy*f],[a,lane-sy*f],
     [a,lane,a,lane,a+dir*f,lane],[b-dir*g,lane],[b,lane,b,lane,b,lane+sv*g],
     [b,v-sv*g],[b,v,b,v,b+g,v],[u,v]])
    if(obstacles.some(box=>cutsBox(candidate.points,box)))continue
    candidate.marker=[(a+b+dir*(f-g))/2,lane,dir>0?0:180]
-   best={candidate,lo,hi,lane}
+   best={candidate,lo,hi,lane,cost}
    score=cost
   }
+  if(best)choices.push(best)
  }
- if(best){
-  Object.assign(edge,best.candidate)
-  const run=lanes.find(r=>r.edge===edge)
-  const {lo,hi,lane}=best
-  if(run)Object.assign(run,{lo,hi,lane})
-  else lanes.push({edge,lo,hi,lane})
+ if(!choices.length)return
+ // Compare against the current routes, including detours already accepted.
+ // A crowded graph can be clearer with part of the original path hidden.
+ function countHits(path,limit){
+  let hits=0
+  for(const other of routes){
+   if(other===edge)continue
+   // Connections between the same collapsed ports share both exit stems.
+   if(other.start[0]===x&&other.start[1]===y&&other.end[0]===u&&other.end[1]===v)continue
+   hits+=crossings(path,other,zoom).length
+   if(hits>limit)break
+  }
+  return hits
  }
+ let limit=countHits(edge,Infinity),best
+ for(const choice of choices.sort((a,b)=>a.cost-b.cost)){
+  const hits=countHits(choice.candidate,limit)
+  if(hits>limit)continue
+  best=choice
+  if(!hits)break
+  limit=hits-1
+ }
+ if(!best)return
+ Object.assign(edge,best.candidate)
+ const run=lanes.find(r=>r.edge===edge)
+ const {lo,hi,lane}=best
+ if(run)Object.assign(run,{lo,hi,lane})
+ else lanes.push({edge,lo,hi,lane})
 }
 
-function layoutRoutes(edges,cards,zoom,notes){
+function layoutRoutes(edges,cards,zoom,notes,regions=serverRegions(cards)){
  const boxes=[...notes.values()].map(c=>[c.x-7,c.y-7,c.x+WIDTH+7,c.y+c.elem.offsetHeight+7])
+ for(const c of cards.values())boxes.push([c.x,c.y,c.x+WIDTH,c.y+c.elem.offsetHeight])
+ for(const g of regions)boxes.push([g.left,g.top,g.right,g.top+30])
  const routes=[],runs=[]
  const gap=10/zoom
  function anchor(card,port){
@@ -377,8 +1197,8 @@ function layoutRoutes(edges,cards,zoom,notes){
    angle=Math.atan2(v-y,u-x-dx)*180/Math.PI
   }
   edge.marker=[(x+u)/2,mid,angle]
-  if(boxes.length)avoidNotes(edge,boxes,cards,runs,gap)
  }
+ for(const edge of routes)avoidBlocks(edge,boxes,runs,routes,zoom)
  return routes
 }
 function commentPreview(text){
@@ -387,23 +1207,45 @@ function commentPreview(text){
  const length=Math.min(5,end<0?words.length:end+1)
  return length<words.length?words.slice(0,length).join(' ')+'…':text
 }
-// Select a point on the curve near the arrow, keeping controls clear where possible.
-function notePosition(edge,zoom,occupied){
- const [mx,my]=edge.marker
- let best=Infinity,position=[mx,my]
- for(let i=1;i<edge.points.length;i++){
-  const [x,y]=edge.points[i-1],[u,v]=edge.points[i]
-  const samples=Math.min(64,Math.max(1,Math.ceil(Math.hypot(x-u,y-v)*zoom/6)))
-  for(let j=0;j<samples;j++){
-   const px=x+(u-x)*j/samples,py=y+(v-y)*j/samples
-   const arrow=Math.hypot(px-mx,py-my)*zoom
-   const margin=Math.min(...[edge.start,edge.end].map(([a,b])=>Math.hypot(px-a,py-b)*zoom))
-   const collision=occupied.some(([a,b])=>Math.hypot(px-a,py-b)*zoom<24)
-   const cost=Math.abs(arrow-22)+Math.max(0,18-arrow)*3+Math.max(0,13-margin)*6+(collision?100:0)
-   if(cost<best){best=cost;position=[px,py]}
-  }
+// Pick a fraction of the path in world coordinates. Parallel lanes may
+// shift with zoom, but their badges must not switch sides of the arrow.
+function notePosition(edge,occupied){
+ const {pair,points,start,end,marker:[mx,my]}=edge
+ const key=[...start,...end].join(',')
+ const lengths=[0]
+ for(let i=1;i<points.length;i++){
+  const [x,y]=points[i-1],[u,v]=points[i]
+  lengths.push(lengths[i-1]+Math.hypot(x-u,y-v))
  }
- return position
+ const total=lengths[lengths.length-1]
+ if(!total)return start
+ if(pair.anchorKey!==key){
+  let best=Infinity
+  for(let i=1;i<points.length;i++){
+   const [x,y]=points[i-1],[u,v]=points[i]
+   const length=lengths[i]-lengths[i-1]
+   const samples=Math.min(64,Math.max(1,Math.ceil(length/6)))
+   for(let j=0;j<samples;j++){
+    const px=x+(u-x)*j/samples,py=y+(v-y)*j/samples
+    const arrow=Math.hypot(px-mx,py-my)
+    const margin=Math.min(Math.hypot(px-start[0],py-start[1]),Math.hypot(px-end[0],py-end[1]))
+    const collision=occupied.some(([a,b])=>Math.hypot(px-a,py-b)<24)
+    const cost=Math.abs(arrow-22)+Math.max(0,18-arrow)*3+Math.max(0,13-margin)*6+(collision?100:0)
+    if(cost>=best)continue
+    best=cost
+    pair.anchorFraction=(lengths[i-1]+length*j/samples)/total
+   }
+  }
+  pair.anchorKey=key
+ }
+ const d=pair.anchorFraction*total
+ for(let i=1;i<points.length;i++){
+  if(lengths[i]<d||lengths[i]===lengths[i-1])continue
+  const t=(d-lengths[i-1])/(lengths[i]-lengths[i-1])
+  const [x,y]=points[i-1],[u,v]=points[i]
+  return [x+(u-x)*t,y+(v-y)*t]
+ }
+ return end
 }
 // Use 48 bits of FNV-1a for stable, exactly representable numeric references.
 function linkId(key){
@@ -455,7 +1297,8 @@ async function decodeDesktop(hash){
  }
  const [x,y,zoom,cards,notes,settings]=JSON.parse(json+decoder.decode())
  const valid=rows=>Array.isArray(rows)&&rows.every(row=>Array.isArray(row)&&row.length===4&&
-  row.every(Number.isSafeInteger)&&[0,1,2].includes(row[3]))
+  Number.isSafeInteger(row[0])&&Number.isSafeInteger(row[1])&&
+  typeof row[2]==='number'&&Number.isSafeInteger(row[2]*2)&&[0,1,2].includes(row[3]))
  if(![x,y,zoom].every(Number.isSafeInteger)||zoom<50||zoom>2500||!valid(cards)||!valid(notes)){
   throw Error('Invalid desktop state')
  }
@@ -514,6 +1357,7 @@ class ServiceGraph {
   this.theme(document.cookie.split('; ').includes('sgTheme=light'),false)
   this.stage=el(root,'div','sg-stage')
   this.world=el(this.stage,'div','sg-world')
+  this.regions=el(this.world,'div','sg-regions')
   this.svg=document.createElementNS('http://www.w3.org/2000/svg','svg')
   this.world.append(this.svg)
   this.box=el(this.stage,'div','sg-box')
@@ -533,6 +1377,7 @@ class ServiceGraph {
   for(const k of new Set([...this.nodes.values()].flatMap(n=>n.ports.map(p=>p.kind)))){
    el(legend,'span','',labels[k]).style.setProperty('--c',colors[k])
   }
+  this.layoutButton=button(tools,'layout','Auto layout',()=>this.autoLayout())
   button(tools,'all','Select all',()=>this.select(this.items().keys()))
   this.trash=button(tools,'trash','Remove selection',()=>this.remove(this.selected))
   this.buildCatalog()
@@ -567,7 +1412,11 @@ class ServiceGraph {
   this.select([n.id])
   if(existing){
    this.panBy((x-c.x-WIDTH/2)*this.z,(y-c.y-c.elem.offsetHeight/2)*this.z)
-  }else this.placeFromSearch(c)
+  }else{
+   const {sx,sy}=this.placeNew(c)
+   this.draw()
+   this.panBy(sx,sy)
+  }
  }
  search(){
   const wrap=el(this.header,'div','sg-search')
@@ -728,7 +1577,7 @@ class ServiceGraph {
    tip.style.top=clamp(below+tip.offsetHeight<root.height?below:r.top-root.top-tip.offsetHeight-7,root.height-tip.offsetHeight)+'px'
   },200)
  }
- add(id,x,y,mode,avoid=false){
+ add(id,x,y,mode){
   if(this.cards.has(id))return this.cards.get(id)
   const n=this.nodes.get(id)
   if(!n)return
@@ -737,26 +1586,53 @@ class ServiceGraph {
   elem.card=c
   this.cards.set(id,c)
   this.render(c)
-  if(avoid)this.place(c)
   return c
  }
- placeFromSearch(card){
+ // Keep a single center for a batch of additions, including proxy hops.
+ placementCenter(except){
+  const boxes=[...this.cards.values()].filter(c=>c!==except).map(footprint)
+  if(!boxes.length)return this.center()
+  return [0,1].map(i=>(Math.min(...boxes.map(b=>b[i]))+Math.max(...boxes.map(b=>b[i+2])))/2)
+ }
+ placeNew(card,origin=this.placementCenter(card)){
   const {z,stage}=this
   const W=stage.clientWidth,H=stage.clientHeight
-  const w=WIDTH*z,h=card.elem.offsetHeight*z
-  const cx=(W-w)/2,cy=(H-h)/2
-  const gap=Math.max(8,18*z)
-  const related=new Set(card.n.ports.flatMap(p=>p.peers.map(q=>q.node.id)))
-  const targets=[],blocked=[]
-  // Each rectangle describes forbidden positions for the new card's top-left corner.
+  const pad=card.n.server?PAD:0,top=pad?TOP:0
+  const w=(WIDTH+pad*2)*z,h=(card.elem.offsetHeight+top+pad)*z
+  const cx=(W-w)/2,cy=(H-h)/2,gap=24*z
+  const centerX=this.x+origin[0]*z,centerY=this.y+origin[1]*z
+  const existing=[...this.cards.values()].filter(c=>c!==card)
+  const groups=serverRegions(existing)
+  const sameServer=groups.filter(g=>g.server===card.n.server)
+  const foreign=cardBoxes(existing).filter(c=>c.server!==card.n.server)
+  const {items,links,members}=layoutModel(this.cards,this.edges)
+  const moving=members.get(card.id)
+  // These rectangles describe forbidden top-left positions in viewport pixels.
+  const blocked=[],targets=[],candidates=[[cx,cy]]
+  let minX=Infinity,maxX=-Infinity,minY=Infinity,maxY=-Infinity
   for(const c of this.items().values()){
    if(c===card)continue
-   const x=this.x+c.x*z,y=this.y+c.y*z,bottom=y+c.elem.offsetHeight*z
-   blocked.push([x-w-gap,y-h-gap,x+w+gap,bottom+gap])
-   if(related.has(c.id)&&x<W&&x+w>0&&y<H&&bottom>0){
-    targets.push([x-w-gap,(y+bottom-h)/2],[x+w+gap,(y+bottom-h)/2])
-   }
+   const [l,t,r,b]=footprint(c)
+   const x=this.x+l*z,y=this.y+t*z,right=this.x+r*z,bottom=this.y+b*z
+   blocked.push([x-w-gap,y-h-gap,right+gap,bottom+gap])
+   if(!c.n)continue
+   minX=Math.min(minX,x);maxX=Math.max(maxX,right)
+   minY=Math.min(minY,y);maxY=Math.max(maxY,bottom)
+   const around=[[x,y-h-gap],[x,bottom+gap],[x-w-gap,y],[right+gap,y]]
+   candidates.push(...around)
+   if(card.n.server&&card.n.server===c.n.server)targets.push(...around)
   }
+  // Include exact port alignment on the outgoing and incoming side.
+  for(const {a,b,from,to} of links){
+   if(a!==moving&&b!==moving)continue
+   const peer=a===moving?b:a,side=a===moving?-1:1
+   const x=peer.x+side*(WIDTH+96)
+   const y=peer.y+side*(from-to)
+   const point=[this.x+(x-pad)*z,this.y+(y-top)*z]
+   candidates.push(point)
+   targets.push(point)
+  }
+  if(existing.length)candidates.push([(minX+maxX-w)/2,(minY+maxY-h)/2])
   // Split the viewport around fixed controls. These regions stay put when panning.
   const bounds=stage.getBoundingClientRect()
   const viewport=[0,0,Math.max(0,W-w),Math.max(0,H-h)]
@@ -772,43 +1648,50 @@ class ServiceGraph {
    })
   }
   if(!regions.length)regions=[viewport]
-  const candidates=[[cx,cy],...targets]
   for(const [l,t,r,b] of [...blocked,...regions])candidates.push([l,t],[r,b])
   const xs=new Set(candidates.map(p=>p[0])),ys=new Set(candidates.map(p=>p[1]))
-  let bestPan=Infinity,bestScore=Infinity,dx=0,dy=0
+  const slots=[]
   for(const x of xs){
    const obstacles=blocked.filter(([l,,r])=>l<x&&x<r)
    for(const y of ys){
     if(obstacles.some(([,t,,b])=>t<y&&y<b))continue
+    let pan=Infinity,sx=0,sy=0
     for(const [l,t,r,b] of regions){
-     const sx=Math.max(l,Math.min(r,x))-x,sy=Math.max(t,Math.min(b,y))-y
-     const pan=sx*sx+sy*sy
-     if(pan>bestPan)continue
-     const center=Math.hypot(x-cx,y-cy)
-     let score=center
-     if(targets.length){
-      const near=Math.min(...targets.map(([a,b])=>Math.hypot(x-a,y-b)))
-      score=.4*center+.6*near
-     }
-     if(pan===bestPan&&score>=bestScore)continue
-     bestPan=pan
-     bestScore=score
-     card.x=(x-this.x)/z
-     card.y=(y-this.y)/z
-     dx=sx
-     dy=sy
+     const dx=Math.max(l,Math.min(r,x))-x,dy=Math.max(t,Math.min(b,y))-y
+     if(dx*dx+dy*dy<pan){pan=dx*dx+dy*dy;sx=dx;sy=dy}
+     if(!pan)break
     }
+    const left=(x-this.x)/z+pad,cardTop=(y-this.y)/z+top
+    const bounds=regionBounds(left,cardTop,moving.h)
+    const joins=sameServer.some(g=>clearUnion(bounds,g,foreign))
+    const split=groups.some(g=>g.server!==card.n.server&&left<g.right&&left+WIDTH>g.left&&
+     cardTop<g.bottom&&cardTop+moving.h>g.top)
+    const center=Math.hypot(x-cx,y-cy)
+    // Penalize extension of an already long side, even when it would
+    // save a bend. Keep the first result centered on an empty desktop.
+    const l=Math.min(x,minX),r=Math.max(x+w,maxX)
+    const t=Math.min(y,minY),b=Math.max(y+h,maxY)
+    const growth=Math.max((r-l)*H/W,b-t)
+    const drift=Math.abs(l+r-2*centerX)*H/W+Math.abs(t+b-2*centerY)
+    const imbalance=(growth+drift)/(z*WIDTH)
+    let near=Infinity
+    for(const [a,b] of targets)near=Math.min(near,Math.hypot(x-a,y-b))
+    const cost=(growth+drift+.35*center+1.5*Math.sqrt(pan)+(targets.length ? .45*near : 0))/z
+    slots.push({left,y:cardTop,sx,sy,joins,split,cost,imbalance})
    }
   }
-  this.draw()
-  this.panBy(dx,dy)
- }
- place(c){
-  for(;;){
-   const hit=[...this.items().values()].find(b=>b!==c&&Math.abs(b.x-c.x)<WIDTH+24&&c.y<b.y+b.elem.offsetHeight+24&&b.y<c.y+c.elem.offsetHeight+24)
-   if(!hit)break
-   c.y=hit.y+hit.elem.offsetHeight+24
+  slots.sort((a,b)=>Number(b.joins)-Number(a.joins)||Number(a.split)-Number(b.split)||a.cost-b.cost)
+  let chosen=slots[0],best=[Infinity]
+  for(const slot of slots.slice(0,64)){
+   if(slot.joins!==chosen.joins||slot.split!==chosen.split)break
+   moving.x=slot.left
+   moving.y=slot.y
+   const score=layoutScore(items,links,W/H,best,slot.cost,slot.imbalance*.6)
+   if(score){best=score;chosen=slot}
   }
+  card.x=chosen.left
+  card.y=chosen.y
+  return chosen
  }
  render(c){
   const {elem,n,mode}=c
@@ -821,7 +1704,6 @@ class ServiceGraph {
   elem.classList.toggle('sg-service',n.type==='service'&&!n.external)
   elem.classList.toggle('sg-external',!!n.external)
   subsystemLabel(row,n)
-  el(row,'small','sg-server',n.server||'—').title=n.server||''
   const available=/^https?:\/\//i.test(n.documentation)
   const doc=el(row,'a','sg-btn')
   doc.innerHTML=icon('doc')
@@ -871,9 +1753,9 @@ class ServiceGraph {
   this.draw()
  }
  traverse(source,port){
-  const added=[]
-  const visited=new Set(),found=new Set([source.n.id])
-  const step=(c,p,sign)=>{
+  const added=[],origin=this.placementCenter()
+  const visited=new Set(),found=new Set()
+  const step=p=>{
    if(visited.has(p))return
    visited.add(p)
    for(const q of p.peers){
@@ -882,22 +1764,22 @@ class ServiceGraph {
     found.add(id)
     const mode=q.routes.length?0:1
     const fresh=!this.cards.has(id)
-    const dest=this.add(id,c.x+sign*(WIDTH+95),c.y,mode,true)
+    const dest=this.add(id,0,0,mode)
     if(dest.mode!==mode&&(!mode||!dest.mode)){
      dest.mode=mode
      this.render(dest)
     }
-    if(fresh)added.push(dest)
-    for(const next of q.routes)step(dest,next,sign)
+    if(fresh){this.placeNew(dest,origin);added.push(dest)}
+    for(const next of q.routes)step(next)
    }
   }
-  step(source,port,port.right?1:-1)
+  step(port)
   this.select(found)
   this.reveal(added)
  }
  lines(highlight){
   const parts=[]
-  const routes=layoutRoutes(this.edges,this.cards,this.z,this.notes)
+  const routes=layoutRoutes(this.edges,this.cards,this.z,this.notes,this.regionLayout)
   for(const [i,edge] of routes.entries()){
    const {a,b,start:[x,y],end:[u,v],path:d,marker:[midX,midY,angle]}=edge
    const holes=[]
@@ -968,7 +1850,7 @@ class ServiceGraph {
    const {pair}=edge
    if(!pair.notes.length)continue
    visible.add(pair)
-   const [x,y]=notePosition(edge,this.z,occupied)
+   const [x,y]=notePosition(edge,occupied)
    pair.anchor=[x,y]
    occupied.push(pair.anchor)
    if(!pair.badge){
@@ -1001,6 +1883,7 @@ class ServiceGraph {
    if(pair.badge&&!visible.has(pair)){
     pair.badge.remove()
     pair.badge=null
+    pair.anchorKey=null
    }
    if(this.notes.has(pair)&&!visible.has(pair)){
     this.notes.get(pair).elem.remove()
@@ -1037,7 +1920,10 @@ class ServiceGraph {
   if(!cards.length)return
   const {x,y,z}=this
   const w=this.stage.clientWidth,h=this.stage.clientHeight
-  const boxes=cards.map(c=>[x+c.x*z,y+c.y*z,x+(c.x+WIDTH)*z,y+(c.y+c.elem.offsetHeight)*z])
+  const boxes=cards.map(c=>{
+   const [l,t,r,b]=footprint(c)
+   return [x+l*z,y+t*z,x+r*z,y+b*z]
+  })
   // Prefer the final destination when the whole chain cannot fit at this zoom.
   const shift=(axis,size)=>{
    let lo=Math.min(...boxes.map(b=>b[axis])),hi=Math.max(...boxes.map(b=>b[axis+2]))
@@ -1068,12 +1954,52 @@ class ServiceGraph {
   }
   this.frame=requestAnimationFrame(move)
  }
+ renderRegions(){
+  const regions=this.regionLayout=serverRegions(this.cards)
+  for(const [i,region] of regions.entries()){
+   const {left,top,right,bottom,server}=region
+   let panel=this.regions.children[i]
+   if(!panel){
+    panel=el(this.regions,'div','sg-region')
+    const bar=el(panel,'div','sg-region-bar')
+    bar.innerHTML=icon('server')
+    el(bar,'span','')
+   }
+   const bar=panel.firstElementChild
+   bar.members=region.cards
+   if(bar.title!==server){
+    bar.title=server
+    bar.lastElementChild.textContent=server
+    panel.style.setProperty('--hue',String(linkId(server)%360))
+   }
+   Object.assign(panel.style,{left:left+'px',top:top+'px',width:right-left+'px',height:bottom-top+'px'})
+  }
+  while(this.regions.childElementCount>regions.length)this.regions.lastElementChild.remove()
+ }
+ autoLayout(){
+  if(!this.cards.size)return
+  const deadline=performance.now()+450
+  this.stopPan()
+  this.hideTip()
+  this.setAreaMode(false)
+  const w=Math.max(160,this.stage.clientWidth-64),h=Math.max(160,this.stage.clientHeight-132)
+  arrangeCards(this.cards,this.edges,w/h,deadline)
+  polishLayout(this.cards,this.edges,w,h,deadline+180)
+  straightenPorts(this.cards,this.edges,w,h,Math.min(deadline+280,performance.now()+100))
+  if(this.notes.size){
+   const regions=serverRegions(this.cards)
+   const routes=layoutRoutes(this.edges,this.cards,1,new Map(),regions)
+   arrangeNotes(this.notes,routes,regions,this.cards)
+  }
+  this.fit()
+ }
  fit(cards=[...this.items().values()]){
   this.stopPan()
   this.hideTip()
   if(!cards.length){this.x=this.y=0;this.z=1;this.draw();return}
-  const left=Math.min(...cards.map(c=>c.x)),right=Math.max(...cards.map(c=>c.x+WIDTH))
-  const top=Math.min(...cards.map(c=>c.y)),bottom=Math.max(...cards.map(c=>c.y+c.elem.offsetHeight))
+  const bounds=cards.map(footprint)
+  const left=Math.min(...bounds.map(b=>b[0])),right=Math.max(...bounds.map(b=>b[2]))
+  const top=Math.min(...bounds.map(b=>b[1])),bottom=Math.max(...bounds.map(b=>b[3]))
   const w=this.stage.clientWidth,h=this.stage.clientHeight
   this.z=Math.max(.05,Math.min(1.15,(w-64)/(right-left),(h-132)/(bottom-top)))
   this.x=(w-(right+left)*this.z)/2
@@ -1094,6 +2020,8 @@ class ServiceGraph {
    c.elem.style.left=c.x+'px'
    c.elem.style.top=c.y+'px'
   }
+  this.renderRegions()
+  this.layoutButton.disabled=!this.cards.size
   this.paintCamera()
   this.counter.textContent=this.cards.size+' / '+this.nodes.size
   this.empty.hidden=!!this.cards.size
@@ -1102,14 +2030,15 @@ class ServiceGraph {
  paintCamera(){
   this.world.style.transform='translate('+this.x+'px,'+this.y+'px) scale('+this.z+')'
   this.stage.style.backgroundPosition=this.x+'px '+this.y+'px'
-  this.stage.style.backgroundSize=(24*this.z)+'px '+(24*this.z)+'px'
+  const pitch=24*this.z*2**Math.max(0,Math.ceil(Math.log2(.5/this.z)))
+  this.stage.style.backgroundSize=pitch+'px '+pitch+'px'
   this.percent.textContent=Math.round(100*this.z)+'%'
  }
  async save(){
   this.stopPan()
   this.dismiss()
   const rows=(items,index)=>[...items].map(([key,c])=>[
-   index.forward.get(key),Math.round(c.x),Math.round(c.y),c.mode
+   index.forward.get(key),Math.round(c.x),Math.round(c.y*2)/2,c.mode
   ])
   const state=[Math.round(this.x),Math.round(this.y),Math.round(this.z*1000),
    rows(this.cards,this.nodeLinks),rows(this.notes,this.noteLinks),this.catalogSettings()]
@@ -1246,26 +2175,34 @@ class ServiceGraph {
    this.stopPan()
    stage.focus()
    const area=this.areaMode
+   const group=area?null:e.target.closest('.sg-region-bar')?.members
    const card=area?null:e.target.closest('.sg-card')?.card
    const multi=e.shiftKey||e.metaKey||e.ctrlKey
    const before=[...this.selected]
-   if(card){
+   if(group){
+    const ids=group.map(c=>c.id)
+    if(multi&&ids.every(id=>this.selected.has(id))){
+     this.select(before.filter(id=>!ids.includes(id)))
+     return
+    }
+    this.select(multi?before.concat(ids):ids)
+   }else if(card){
     const id=card.id
     if(multi&&this.selected.has(id)){this.select(before.filter(i=>i!==id));return}
     if(multi)this.select([...before,id])
     else if(!this.selected.has(id))this.select([id])
     card.elem.style.zIndex=String(++this.layer)
-   }else if(!multi)this.select([])
+   }else if(area&&!multi)this.select([])
    const {x,y,z}=this,rect=stage.getBoundingClientRect()
    const items=this.items()
    const start=[...this.selected].map(id=>items.get(id)).map(c=>[c,c.x,c.y])
    let dragged=false
    let hits=0
-   const origin=area?stage:e.target
+   const origin=area||group?stage:e.target
    origin.setPointerCapture(e.pointerId)
    stage.onpointermove=m=>{
     const dx=m.clientX-e.clientX,dy=m.clientY-e.clientY
-    if(card){
+    if(card||group){
      if(!dragged&&Math.hypot(dx,dy)<3)return
      dragged=true
      for(const [c,a,b] of start){c.x=a+dx/z;c.y=b+dy/z}
@@ -1279,7 +2216,11 @@ class ServiceGraph {
      hits=ids.length
      this.select(multi?before.concat(ids):ids)
      return
-    }else{this.x=x+dx;this.y=y+dy}
+    }else{
+     if(!dragged&&Math.hypot(dx,dy)<3)return
+     dragged=true
+     this.x=x+dx;this.y=y+dy
+    }
     this.draw()
    }
    const finish=cancelled=>{
@@ -1291,7 +2232,7 @@ class ServiceGraph {
     this.box.style.display='none'
     stage.onpointermove=stage.onpointerup=stage.onpointercancel=null
     if(origin.hasPointerCapture(e.pointerId))origin.releasePointerCapture(e.pointerId)
-    if(card&&!multi&&!cancelled&&!dragged)this.select([card.id])
+    if(!area&&!group&&!multi&&!cancelled&&!dragged)this.select(card?[card.id]:[])
    }
    if(area)this.cancelArea=()=>finish(true)
    stage.onpointerup=()=>finish(false)

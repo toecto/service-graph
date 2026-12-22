@@ -132,4 +132,52 @@
 - [x] When compacting desktop links, support only the new link format. Remove legacy key handling. Keep the current JSON Lines inventory format without compatibility code for earlier file formats.
 - [x] Use stable node and connection references, whole coordinates, zoom in thousandths, native deflate compression and Base64URL.
 
+## Server regions and automatic layout
+
+- [x] Derive server regions from visible card positions. Give even a single card a region. Merge nearby cards on the same server and split distant clusters. Allow overlapping regions and draw larger regions underneath smaller ones.
+- [x] Use a stable color derived from the server name, a theme-compatible tinted background and a slightly lighter border. Move the server name from each card to a full-width region header. Dragging the header moves only the cards in that cluster at drag start, leaving other clusters on the same server in place.
+- [x] Add an Auto layout button to the bottom toolbar. Group visible cards by server, arrange cards within each group and arrange the groups on the desktop. Favor short connections, fewer crossings and compact spacing. Limit the operation to one second for the target inventory of about 100 nodes.
+- [x] Keep unknown servers ungrouped. Favor left-to-right connections, reposition comments, fit the result and derive regions without additional link data.
+
+## Server-first layout and catalog placement
+
+- [x] Prioritize fewer connection crossings over shorter links and a smaller desktop at both layout stages. Allow extra spacing and longer routes when they reduce crossings. Use link length and overall footprint as tie-breakers.
+- [x] Group visible cards by server and estimate each group's footprint without fixing internal positions. Optimize the server layout first using connections between groups. Then arrange cards inside each group using both internal connections and the directions of external peers in the resulting layout. Favor positions near the group edges facing those peers.
+- [x] Charge the same crossing cost for all color combinations. Refine both levels using connector offsets.
+- [x] Apply the layout cost and server grouping when placing a new search result. Preserve existing positions and zoom.
+
+## Direct connections and stable comment anchors
+
+- [x] Prefer wider server regions and direct left-to-right links over compact stacks that require return loops. Allow vertical offsets within a region to align connected ports, including ports on collapsed cards. In the five-card demo, place API Gateway to the left of Order Service, aligned with Orders API. Keep Payment Service to the right at Charge height. Allow Warehouse Sync above the gateway and Shipping Service below Payment Service. Preserve the priority of avoiding crossings and card obstructions.
+
+- [x] Keep collapsed comment icons anchored to the same point along their connection during zoom. Preserve the current screen size and avoid switching sides of the arrow or jumping between candidate positions as scale changes.
+
+## Server merging, connection routing and traversal
+
+- [x] Merge cards on the same server at any distance if the combined region would not cover a card from another or unknown server. Recheck the combined bounds as groups grow or move. Connection lines and comments do not block merging.
+
+- [x] Prefer a clear rounded detour around cards and server headers when a connection would disappear behind blocks. For example, route Supplier Portal to Inventory Service above both server regions. Check nearby corridors for congestion. If a third parallel detour would create a crowded bundle and no clear alternative is available, allow the original path behind cards.
+
+- [x] When a connector is clicked, select only the cards reached by traversal. Exclude the card whose connector was clicked.
+
+## Balanced additions and local server placement
+
+- [x] Use the 12-card checkout and exchange desktop as an Auto layout regression case. Try widening checkout-01 together with local adjustments to adjacent servers. Place API Gateway left of Order Service and align it with Orders API instead of routing a return loop.
+- [x] Let Auto layout move individual server regions into free space between layers. Try placing exchange-04 below exchange-03 and closer to exchange-01, shortening Backup Worker's link to ERP Import without adding crossings or covering other cards.
+
+- [x] Use the same placement search for catalog additions and connector traversal. Evaluate free slots in all directions. Prefer joining the card's own server region without covering foreign cards. Consider connector alignment, crossings, camera movement and balanced growth around the current desktop center. Avoid repeatedly extending the bottom edge. Keep existing items fixed and preserve zoom.
+
+## Flow layout and selection
+
+- [x] Compare side-by-side and vertically stacked layouts for dense subgraphs joined by a single connection. In the 12-card example, place the order flow above the exchange flow, leaving a clear route from Order Service to File Storage. Preserve left-to-right flow within each cluster.
+- [x] Try staggered positions inside exchange-01. Put Accounting Sync above and left of ERP Import and File Storage above and right of it. Order the external inputs vertically to match the receiving ports on ERP Import. Evaluate crossings, blocked paths and viewport fit before choosing the result.
+
+- [x] Shift, Ctrl or Command plus click on a server header adds all cards in that region to the selection. If the region is fully selected, toggle it off. Preserve other selected items.
+- [x] Preserve selection while panning the desktop. Clear it only on a plain background click after distinguishing a click from a drag.
+
+- [x] Try intermediate gap widths and vertical shifts when closing empty columns. Check whether a short detour can preserve readability. In the 12-card example, avoid keeping the entire empty column just because the smallest gap would route Order Service through Customs Export.
+- [x] Allow individual cards to move diagonally within a server region, expanding the region if useful. In exchange-01, evaluate shifting the upper-right File Storage card up and right to separate its connections from the cards below.
+
+- [x] Straighten nearly horizontal connections after flow placement. Preserve exact connector heights across Save and reload.
+
 ## Discussion

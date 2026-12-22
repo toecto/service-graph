@@ -39,6 +39,15 @@
 .sg-stage{flex:1;position:relative;overflow:hidden;background-image:radial-gradient(var(--dot) 1px,transparent 1.2px);touch-action:none;user-select:none;outline:0;cursor:grab}
 .sg-stage:active{cursor:grabbing}
 .sg-world{position:absolute;transform-origin:0 0}
+.sg-regions{position:absolute;pointer-events:none}
+.sg-region{position:absolute;border:1px solid hsl(var(--hue) 60% 68% / .48);border-radius:17px;background:hsl(var(--hue) 58% 57% / .11);overflow:hidden}
+.sg-region-bar{display:flex;align-items:center;gap:7px;height:30px;padding:0 14px;pointer-events:auto;cursor:grab;color:hsl(var(--hue) 75% 84%);background:hsl(var(--hue) 54% 52% / .22);font:600 12px ui-monospace,monospace}
+.sg-region-bar span{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.sg-region-bar:hover{background:hsl(var(--hue) 60% 55% / .36)}
+.sg-region-bar:active{cursor:grabbing}
+.sg[data-theme=light] .sg-region-bar{color:hsl(var(--hue) 65% 24%)}
+.sg[data-theme=light] .sg-region{border-color:hsl(var(--hue) 48% 50% / .48)}
+.sg-selecting .sg-region-bar{pointer-events:none}
 .sg-world>svg{position:absolute;overflow:visible;pointer-events:none;stroke:none}
 .sg-card{width:268px;position:absolute;background:var(--panel);border-radius:12px;border:1px solid var(--line);box-shadow:var(--shadow);cursor:move}
 .sg[data-theme=light] .sg-card{box-shadow:0 2px 5px #1c30451f,0 6px 18px #1c304538}
@@ -96,9 +105,8 @@
 .sg-head .sg-symbol{height:20px;width:20px;border-radius:5px;margin:0 2px 0 0}
 .sg-head .sg-symbol svg{width:15px;height:15px}
 .sg-sub{color:var(--accent);font-size:11px;font-weight:600;overflow-wrap:anywhere;max-width:35%}
-.sg-server{margin:0 auto 0 3px;font:10px/1.4 ui-monospace,monospace;color:var(--muted)}
-.sg-server,.sg-host{min-width:0;max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.sg-head .sg-sub{flex-shrink:0}
+.sg-host{min-width:0;max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.sg-head .sg-sub{flex:1;min-width:0;max-width:none}
 .sg-head .sg-btn{flex:none;cursor:pointer}
 .sg-head a[aria-disabled]{opacity:.4;cursor:help}
 .sg-head a[href]:hover{background:var(--hover);color:var(--accent)}
@@ -174,4 +182,4 @@
 .sg-save-panel input:focus{border-color:var(--accent)}
 .sg .sg-save-panel .sg-btn{color:var(--accent);background:var(--hover)}
 .sg-save-panel small{width:100%;color:var(--muted)}
-@container (max-width:320px){.sg-bottom{left:5px;gap:4px}.sg-bottom .sg-btn{min-width:26px}}
+@container (max-width:350px){.sg-bottom{left:5px;gap:4px}.sg-bottom .sg-btn{min-width:26px}}
