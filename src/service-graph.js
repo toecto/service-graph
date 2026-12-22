@@ -4,6 +4,9 @@ const colors = {web:'#589eff', folder:'#ffb55c', socket:'#ae8bff', sftp:'#40d6b1
 const labels = {web:'HTTP',folder:'Folder',socket:'Socket',sftp:'SFTP',database:'Database',queue:'Queue',other:'Other'}
 const modes = ['Collapse','Show connectors','Show details']
 const paths = {
+ copy:'M9 9h12v12H9zM5 15H3V3h12v2',
+ check:'M4 12l5 5L20 6',
+ save:'M4 3h12l5 5v13H3V3h1M7 3v6h9V3M7 21v-8h10v8',
  comment:'M5 4h14a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2h-8l-6 4v-4a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2ZM8 9h8M8 13h5',
  doc:'M5 3h9l5 5v13H5zM14 3v6h5M9 13h6M9 17h6',
  order:'M12 20V4M5 11l7-7 7 7',
@@ -202,7 +205,7 @@ function inventory(input){
   if(!pair){report('Comment has no matching connection');continue}
   if(!pair.notes.some(n=>n.text===text&&n.source===source))pair.notes.push({text,source})
  }
- return {nodes,edges,diagnostics}
+ return {nodes,edges,diagnostics,byLine}
 }
 function subsystemLabel(parent,n){
  const label=el(parent,'span','sg-sub',n.subsystem||'Unassigned')
@@ -256,7 +259,68 @@ function crossings(lower,upper,zoom){
 }
 let graphSequence=0
 
-function layoutRoutes(edges,cards,zoom){
+// Test sampled curves against padded comment bounds, including long straight runs.
+function cutsBox(points,[l,t,r,b]){
+ for(let i=1;i<points.length;i++){
+  const [x,y]=points[i-1],[u,v]=points[i]
+  if(Math.max(x,u)<=l||Math.min(x,u)>=r||Math.max(y,v)<=t||Math.min(y,v)>=b)continue
+  if(x===u||y===v)return true
+  const a=(l-x)/(u-x),c=(r-x)/(u-x),d=(t-y)/(v-y),e=(b-y)/(v-y)
+  if(Math.max(Math.min(a,c),Math.min(d,e))<Math.min(Math.max(a,c),Math.max(d,e)))return true
+ }
+ return false
+}
+function avoidNotes(edge,boxes,cards,lanes,gap){
+ if(!boxes.some(box=>cutsBox(edge.points,box)))return
+ const {start:[x,y],end:[u,v],mid}=edge
+ const obstacles=[...boxes]
+ for(const card of cards.values())obstacles.push([card.x,card.y,card.x+WIDTH,card.y+card.elem.offsetHeight])
+ const heights=new Set([mid])
+ for(const [l,t,r,b] of obstacles){
+  if(l>Math.max(x,u)+60||r<Math.min(x,u)-60)continue
+  heights.add(t-10)
+  heights.add(b+10)
+ }
+ const ordered=[...heights].sort((a,b)=>Math.abs(a-mid)-Math.abs(b-mid))
+ const offsets=[32,14,6,56]
+ let best=null,score=Infinity
+ for(const lane of ordered){
+  if(Math.abs(lane-mid)>score)break
+  // Try different exit lengths to turn in narrow gaps beside the ports.
+  const exits=(px,py,sign)=>offsets.map(d=>px+sign*d).filter(turn=>
+   !obstacles.some(box=>cutsBox([[px,py],[turn,py],[turn,lane]],box)))
+  const starts=exits(x,y,1),ends=exits(u,v,-1)
+  for(const a of starts)for(const b of ends){
+   const lo=Math.min(a,b),hi=Math.max(a,b)
+   if(hi-lo<12||obstacles.some(([l,t,r,h])=>lane>t&&lane<h&&l<hi&&r>lo))continue
+   const overlap=lanes.some(run=>run.edge!==edge&&run.lo<hi&&run.hi>lo&&Math.abs(run.lane-lane)<gap)
+   const cost=Math.abs(lane-mid)+(overlap?80:0)+.2*(Math.abs(a-x-32)+Math.abs(u-b-32))
+   if(cost>=score)continue
+   const dir=Math.sign(b-a)
+   const bend=(p,q,s)=>Math.min(18,Math.abs(p-q)/2,(hi-lo)/3,s)
+   const f=bend(y,lane,a-x),g=bend(v,lane,u-b)
+   const sy=Math.sign(lane-y),sv=Math.sign(v-lane)
+   const candidate={start:edge.start}
+   traceCurve(candidate,[[a-f,y],[a,y,a,y,a,y+sy*f],[a,lane-sy*f],
+    [a,lane,a,lane,a+dir*f,lane],[b-dir*g,lane],[b,lane,b,lane,b,lane+sv*g],
+    [b,v-sv*g],[b,v,b,v,b+g,v],[u,v]])
+   if(obstacles.some(box=>cutsBox(candidate.points,box)))continue
+   candidate.marker=[(a+b+dir*(f-g))/2,lane,dir>0?0:180]
+   best={candidate,lo,hi,lane}
+   score=cost
+  }
+ }
+ if(best){
+  Object.assign(edge,best.candidate)
+  const run=lanes.find(r=>r.edge===edge)
+  const {lo,hi,lane}=best
+  if(run)Object.assign(run,{lo,hi,lane})
+  else lanes.push({edge,lo,hi,lane})
+ }
+}
+
+function layoutRoutes(edges,cards,zoom,notes){
+ const boxes=[...notes.values()].map(c=>[c.x-7,c.y-7,c.x+WIDTH+7,c.y+c.elem.offsetHeight+7])
  const routes=[],runs=[]
  const gap=10/zoom
  function anchor(card,port){
@@ -314,6 +378,7 @@ function layoutRoutes(edges,cards,zoom){
    angle=Math.atan2(v-y,u-x-dx)*180/Math.PI
   }
   edge.marker=[(x+u)/2,mid,angle]
+  if(boxes.length)avoidNotes(edge,boxes,cards,runs,gap)
  }
  return routes
 }
@@ -349,6 +414,7 @@ class ServiceGraph {
   this.root=root
   Object.assign(this,inventory(data))
   this.cards=new Map()
+  this.notes=new Map()
   this.legacyKeys=new Map()
   if(typeof config?.legacyKey==='function'){
    for(const node of this.nodes.values()){
@@ -389,8 +455,10 @@ class ServiceGraph {
    this.header.addEventListener('focusin',e=>{if(!issues.contains(e.target))issues.open=false})
   }
   this.counter=el(this.header,'span','sg-count')
-  this.clear=button(this.header,'trash','Clear desktop',()=>this.remove(this.cards.keys()))
-  el(this.clear,'span','','Clear')
+  const save=this.saveButton=button(this.header,'save','Save desktop',()=>this.savePanel?this.closeSave():this.save())
+  save.setAttribute('aria-haspopup','dialog')
+  save.setAttribute('aria-expanded','false')
+  el(save,'span','','Save')
   this.toggle=button(this.header,'sun','Switch theme',()=>this.theme(root.dataset.theme!=='light'))
   this.theme(document.cookie.split('; ').includes('sgTheme=light'),false)
   this.stage=el(root,'div','sg-stage')
@@ -399,21 +467,23 @@ class ServiceGraph {
   this.world.append(this.svg)
   this.box=el(this.stage,'div','sg-box')
   this.empty=el(this.stage,'div','sg-empty','Search for a service to add it to the desktop')
-  const zoom=el(this.stage,'div','sg-tools sg-zoom')
+  const bottom=el(this.stage,'div','sg-bottom')
+  const zoom=el(bottom,'div','sg-tools sg-zoom')
   button(zoom,'minus','Zoom out',()=>this.zoom(.82))
   this.percent=el(zoom,'button','sg-btn')
   this.percent.type='button'
-  this.percent.onclick=()=>this.zoom(1/this.z)
+  this.percent.title='Fit all'
+  this.percent.onclick=()=>this.fit()
   button(zoom,'plus','Zoom in',()=>this.zoom(1/.82))
-  button(zoom,'fit','Fit all',()=>this.fit())
+  const tools=el(bottom,'div','sg-tools sg-area')
+  this.areaButton=button(tools,'fit','Select area',()=>this.setAreaMode(!this.areaMode))
+  this.setAreaMode(false)
   const legend=el(this.stage,'div','sg-legend')
   for(const k of new Set([...this.nodes.values()].flatMap(n=>n.ports.map(p=>p.kind)))){
    el(legend,'span','',labels[k]).style.setProperty('--c',colors[k])
   }
-  this.batch=el(this.stage,'div','sg-tools sg-batch')
-  button(this.batch,'all','Select all',()=>this.select(this.cards.keys()))
-  this.quantity=el(this.batch,'span','')
-  button(this.batch,'trash','Remove selection',()=>this.remove(this.selected))
+  button(tools,'all','Select all',()=>this.select(this.items().keys()))
+  this.trash=button(tools,'trash','Remove selection',()=>this.remove(this.selected))
   this.buildCatalog()
   this.tip=el(root,'div','sg-tip')
   this.tip.setAttribute('role','tooltip')
@@ -527,6 +597,16 @@ class ServiceGraph {
    order.style.transform=direction===1?'':'scaleY(-1)'
    this.refreshCatalog()
   })
+  this.catalogSettings=()=>[protocolMenu.value,group.checked,fields[index][0],direction]
+  this.restoreCatalog=settings=>{
+   const [protocol,grouped,field,dir]=Array.isArray(settings)?settings:[]
+   protocolMenu.value=Object.keys(labels).includes(protocol)?protocol:'all'
+   group.checked=grouped!==false
+   index=Math.max(0,fields.findIndex(([key])=>key===field))
+   direction=dir===-1?-1:1
+   sort.textContent='Sort by '+fields[index][1]
+   order.style.transform=direction===1?'':'scaleY(-1)'
+  }
   const body=el(panel,'div','sg-results')
   const collator=new Intl.Collator('en',{numeric:true,sensitivity:'base'})
   const rows=[...this.nodes.values()].map(n=>({
@@ -602,7 +682,7 @@ class ServiceGraph {
   const n=this.nodes.get(id)
   if(!n)return
   const elem=el(this.world,'article','sg-card')
-  const c={n,x,y,mode,elem}
+  const c={id,n,x,y,mode,elem}
   elem.card=c
   this.cards.set(id,c)
   this.render(c)
@@ -618,11 +698,11 @@ class ServiceGraph {
   const related=new Set(card.n.ports.flatMap(p=>p.peers.map(q=>q.node.id)))
   const targets=[],blocked=[]
   // Each rectangle describes forbidden positions for the new card's top-left corner.
-  for(const c of this.cards.values()){
+  for(const c of this.items().values()){
    if(c===card)continue
    const x=this.x+c.x*z,y=this.y+c.y*z,bottom=y+c.elem.offsetHeight*z
    blocked.push([x-w-gap,y-h-gap,x+w+gap,bottom+gap])
-   if(related.has(c.n.id)&&x<W&&x+w>0&&y<H&&bottom>0){
+   if(related.has(c.id)&&x<W&&x+w>0&&y<H&&bottom>0){
     targets.push([x-w-gap,(y+bottom-h)/2],[x+w+gap,(y+bottom-h)/2])
    }
   }
@@ -674,7 +754,7 @@ class ServiceGraph {
  }
  place(c){
   for(;;){
-   const hit=[...this.cards.values()].find(b=>b!==c&&Math.abs(b.x-c.x)<WIDTH+24&&c.y<b.y+b.elem.offsetHeight+24&&b.y<c.y+c.elem.offsetHeight+24)
+   const hit=[...this.items().values()].find(b=>b!==c&&Math.abs(b.x-c.x)<WIDTH+24&&c.y<b.y+b.elem.offsetHeight+24&&b.y<c.y+c.elem.offsetHeight+24)
    if(!hit)break
    c.y=hit.y+hit.elem.offsetHeight+24
   }
@@ -703,7 +783,6 @@ class ServiceGraph {
   }else doc.setAttribute('aria-disabled','true')
   const cycle=()=>this.change(c,(mode+1)%3)
   button(row,['plus','down','minus'][mode],modes[(mode+1)%3],cycle)
-  button(row,'close','Remove from desktop',()=>this.remove([n.id]))
   el(head,'strong','sg-title',n.name)
   head.ondblclick=e=>{if(!e.target.closest('button,a'))cycle()}
   if(!mode)return
@@ -767,7 +846,7 @@ class ServiceGraph {
  }
  lines(highlight){
   const parts=[]
-  const routes=layoutRoutes(this.edges,this.cards,this.z)
+  const routes=layoutRoutes(this.edges,this.cards,this.z,this.notes)
   for(const [i,edge] of routes.entries()){
    const {a,b,start:[x,y],end:[u,v],path:d,marker:[midX,midY,angle]}=edge
    const holes=[]
@@ -797,84 +876,99 @@ class ServiceGraph {
   this.svg.innerHTML=parts.join('')
   this.renderNotes(routes)
  }
+ items(){
+  return new Map([...this.cards,...this.notes])
+ }
+ cycleNote(pair){
+  const current=this.notes.get(pair)
+  const long=pair.notes.some(n=>commentPreview(n.text)!==n.text)
+  if(current&&!long)return
+  const [x,y]=pair.anchor
+  this.openNote(pair,current?.x??x-WIDTH/2,current?.y??y+18,current?.mode===1||!long?2:1)
+  const note=this.notes.get(pair)
+  if(!current){
+   const bounds=this.stage.getBoundingClientRect()
+   const width=note.elem.offsetWidth,height=note.elem.offsetHeight
+   note.x=Math.max(-this.x/this.z,Math.min(note.x,(bounds.width-this.x)/this.z-width))
+   if(this.y+(note.y+height)*this.z>bounds.height)note.y=y-height-18
+  }
+  note.elem.style.zIndex=String(++this.layer)
+  this.select([pair])
+  this.draw()
+ }
+ openNote(pair,x,y,mode){
+  const elem=this.notes.get(pair)?.elem||el(this.world,'article','sg-card sg-comment')
+  const note={id:pair,x,y,mode,elem}
+  this.notes.set(pair,note)
+  elem.card=note
+  elem.replaceChildren()
+  elem.style.setProperty('--c',colors[pair[0].kind])
+  const actions=el(elem,'div','sg-note-actions')
+  if(pair.notes.some(n=>commentPreview(n.text)!==n.text)){
+   button(actions,mode===1?'down':'minus',mode===1?'Show full comments':'Show preview',()=>this.cycleNote(pair))
+  }
+  button(actions,'close','Close comments',()=>this.remove([pair]))
+  for(const n of pair.notes)el(elem,'div','sg-note-row',mode===1?commentPreview(n.text):n.text)
+  elem.ondblclick=e=>{if(!e.target.closest('button'))this.cycleNote(pair)}
+ }
  renderNotes(routes){
   const visible=new Set(),occupied=[]
   for(const edge of routes){
    const {pair}=edge
    if(!pair.notes.length)continue
    visible.add(pair)
+   const [x,y]=notePosition(edge,this.z,occupied)
+   pair.anchor=[x,y]
+   occupied.push(pair.anchor)
    if(!pair.badge){
     const badge=pair.badge=el(this.world,'button','sg-note')
     badge.type='button'
     const bubble=el(badge,'span','sg-bubble')
     bubble.innerHTML=icon('comment')
     if(pair.notes.length>1)el(bubble,'small','',pair.notes.length)
-    const preview=pair.notes.map(n=>commentPreview(n.text))
-    const hasPreview=preview.some((text,i)=>text!==pair.notes[i].text)
-    const content=el(badge,'span','sg-note-body')
-    const update=()=>{
-     const mode=pair.mode||0
-     badge.classList.toggle('open',!!mode)
-     badge.setAttribute('aria-expanded',String(!!mode))
-     badge.setAttribute('aria-label',['Show comments','Show full comments','Collapse comments'][mode])
-     content.hidden=!mode
-     content.replaceChildren()
-     if(mode)pair.notes.forEach((n,i)=>{
-      const row=el(content,'span','sg-note-row',mode===1?preview[i]:n.text)
-      if(mode===2&&n.source)el(row,'small','',n.source)
-     })
-     this.positionNote(badge)
-    }
-    badge.onclick=()=>{
-     pair.mode=pair.mode===2?0:pair.mode===1||!hasPreview?2:1
-     update()
-    }
-    update()
+    badge.onclick=()=>this.cycleNote(pair)
    }
-   const [x,y]=notePosition(edge,this.z,occupied)
-   occupied.push([x,y])
-   const badge=pair.badge
-   badge.style.left=x+'px'
-   badge.style.top=y+'px'
-   badge.style.transform='translate(-50%,-50%) scale('+1/this.z+')'
-   badge.style.setProperty('--c',colors[edge.a.kind])
-   this.positionNote(badge)
+   const badge=pair.badge,note=this.notes.get(pair)
+   badge.hidden=!!note
+   if(note){
+    const line=document.createElementNS('http://www.w3.org/2000/svg','path')
+    const nx=note.x+note.elem.offsetWidth/2,ny=note.y+note.elem.offsetHeight/2
+    line.setAttribute('d','M'+x+' '+y+'L'+nx+' '+ny)
+    line.setAttribute('stroke',colors[edge.a.kind])
+    line.setAttribute('stroke-dasharray','4 4')
+    line.setAttribute('opacity','.75')
+    this.svg.append(line)
+   }else{
+    badge.setAttribute('aria-label','Show comments')
+    badge.style.left=x+'px'
+    badge.style.top=y+'px'
+    badge.style.transform='translate(-50%,-50%) scale('+1/this.z+')'
+    badge.style.setProperty('--c',colors[edge.a.kind])
+   }
   }
   for(const pair of this.edges){
    if(pair.badge&&!visible.has(pair)){
     pair.badge.remove()
     pair.badge=null
-    pair.mode=0
+   }
+   if(this.notes.has(pair)&&!visible.has(pair)){
+    this.notes.get(pair).elem.remove()
+    this.notes.delete(pair)
    }
   }
  }
- positionNote(badge){
-  if(!badge.classList.contains('open'))return
-  const body=badge.lastElementChild
-  const x=this.x+parseFloat(badge.style.left)*this.z
-  const y=this.y+parseFloat(badge.style.top)*this.z
-  const {clientWidth:w,clientHeight:h}=this.stage
-  body.style.maxWidth=Math.max(80,w-20)+'px'
-  body.style.maxHeight=Math.max(60,h-36)+'px'
-  const width=body.offsetWidth,height=body.offsetHeight
-  const left=Math.max(6,Math.min(w-width-6,x-width/2))
-  const top=y+height+22<=h?y+16:Math.max(6,y-height-16)
-  body.style.left=left-x+11+'px'
-  body.style.top=top-y+11+'px'
- }
-
  select(ids){
   this.selected=new Set(ids)
-  for(const [id,c] of this.cards)c.elem.classList.toggle('chosen',this.selected.has(id))
-  this.batch.hidden=!this.selected.size
-  this.quantity.textContent='Selected '+this.selected.size
+  for(const [id,c] of this.items())c.elem.classList.toggle('chosen',this.selected.has(id))
+  this.trash.disabled=!this.selected.size
  }
  remove(ids){
   this.stopPan()
   this.hideTip()
   for(const id of ids){
-   this.cards.get(id)?.elem.remove()
-   this.cards.delete(id)
+   const collection=this.notes.has(id)?this.notes:this.cards
+   collection.get(id)?.elem.remove()
+   collection.delete(id)
   }
   this.select([])
   this.draw()
@@ -919,11 +1013,11 @@ class ServiceGraph {
    this.y=y+dy*progress
    this.paintCamera()
    if(t<1)this.frame=requestAnimationFrame(move)
-   else {this.frame=null;this.save()}
+   else this.frame=null
   }
   this.frame=requestAnimationFrame(move)
  }
- fit(cards=[...this.cards.values()]){
+ fit(cards=[...this.items().values()]){
   this.stopPan()
   this.hideTip()
   if(!cards.length){this.x=this.y=0;this.z=1;this.draw();return}
@@ -944,17 +1038,15 @@ class ServiceGraph {
   this.z=next
   this.draw()
  }
- draw(save=true){
-  for(const c of this.cards.values()){
+ draw(){
+  for(const c of this.items().values()){
    c.elem.style.left=c.x+'px'
    c.elem.style.top=c.y+'px'
   }
   this.paintCamera()
   this.counter.textContent=this.cards.size+' / '+this.nodes.size
   this.empty.hidden=!!this.cards.size
-  this.clear.disabled=!this.cards.size
   this.lines()
-  if(save)this.save()
  }
  paintCamera(){
   this.world.style.transform='translate('+this.x+'px,'+this.y+'px) scale('+this.z+')'
@@ -963,36 +1055,96 @@ class ServiceGraph {
   this.percent.textContent=Math.round(100*this.z)+'%'
  }
  save(){
-  const state=[this.x,this.y,this.z,[...this.cards].map(([id,c])=>[id,c.x,c.y,c.mode])]
+  this.stopPan()
+  this.dismiss()
+  const cards=[...this.cards].map(([id,c])=>[id,c.x,c.y,c.mode])
+  const indices=new Map(cards.map(([id],i)=>[id,i]))
+  const notes=[...this.notes].map(([[a,b],c])=>[
+   indices.get(a.node.id),a.name,indices.get(b.node.id),b.name,c.x,c.y,c.mode
+  ])
+  const state=[this.x,this.y,this.z,cards,notes,this.catalogSettings()]
   const hash='#sg='+encodeURIComponent(JSON.stringify(state,(_,v)=>typeof v==='number'?+v.toFixed(4):v))
   if(location.hash!==hash)history.replaceState(history.state,'',hash)
+  const panel=this.savePanel=el(this.header,'div','sg-save-panel')
+  panel.setAttribute('role','dialog')
+  panel.setAttribute('aria-label','Save desktop')
+  this.saveButton.setAttribute('aria-expanded','true')
+  const url=el(panel,'input','')
+  url.setAttribute('aria-label','Desktop link')
+  url.readOnly=true
+  url.value=location.href
+  url.onclick=()=>url.select()
+  const copy=button(panel,'copy','Copy link',async()=>{
+   try{
+    await navigator.clipboard.writeText(url.value)
+    copy.innerHTML=icon('check')
+    copy.title='Copied'
+    copy.setAttribute('aria-label','Copied')
+   }catch{
+    if(!panel.isConnected)return
+    url.focus()
+    url.select()
+    const hint=el(panel,'small','','Press Ctrl+C or ⌘C to copy')
+    hint.setAttribute('role','status')
+    copy.disabled=true
+   }
+  })
+  url.focus()
+  url.select()
+ }
+ closeSave(){
+  this.savePanel?.remove()
+  this.savePanel=null
+  this.saveButton.setAttribute('aria-expanded','false')
  }
  restore(initial){
   this.stopPan()
   this.hideTip()
-  for(const c of this.cards.values())c.elem.remove()
+  for(const c of this.items().values())c.elem.remove()
   this.cards.clear()
+  this.notes.clear()
   let state
   try{if(location.hash.startsWith('#sg='))state=JSON.parse(decodeURIComponent(location.hash.slice(4)))}catch{}
   const ok=Array.isArray(state)&&Array.isArray(state[3])&&state.slice(0,3).every(Number.isFinite)&&state[2]>=.05&&state[2]<=2.5
-  for(const row of ok?state[3]:initial){
-   if(Array.isArray(row)&&Number.isFinite(row[1])&&Number.isFinite(row[2])&&[0,1,2].includes(row[3]))this.add(this.legacyKeys.get(row[0])??row[0],row[1],row[2],row[3])
+  const rows=ok?state[3]:initial
+  const ids=rows.map(row=>{
+   if(!Array.isArray(row)||!Number.isFinite(row[1])||!Number.isFinite(row[2])||![0,1,2].includes(row[3]))return
+   const id=this.legacyKeys.get(row[0])??row[0]
+   return this.add(id,row[1],row[2],row[3])?.n.id
+  })
+  if(ok&&Array.isArray(state[4])){
+   for(const row of state[4]){
+    if(!Array.isArray(row))continue
+    const [i,from,j,to,x,y,mode]=row
+    if(!Number.isInteger(i)||!Number.isInteger(j)||!Number.isFinite(x)||!Number.isFinite(y)||![1,2].includes(mode))continue
+    if(!ids[i]||!ids[j]||typeof from!=='string'||typeof to!=='string')continue
+    const pair=this.byLine.get(lineKey(endpointKey(ids[i],from),endpointKey(ids[j],to)))
+    if(pair?.notes.length)this.openNote(pair,x,y,mode)
+   }
   }
+  this.restoreCatalog(ok?state[5]:null)
   this.select([])
-  if(ok){[this.x,this.y,this.z]=state;this.draw(false)}
+  if(ok){[this.x,this.y,this.z]=state;this.draw()}
   else this.fit()
+ }
+ setAreaMode(active){
+  this.areaMode=active
+  this.areaButton.setAttribute('aria-pressed',String(active))
+  this.stage.classList.toggle('sg-selecting',active)
+  if(this.tip)this.hideTip()
  }
  events(){
   const stage=this.stage
   stage.tabIndex=0
   this.shortcut=e=>{
    if(e.key!=='/'||e.defaultPrevented||e.metaKey||e.ctrlKey||e.altKey||
-      e.target.isContentEditable||e.target.closest('input,textarea,select'))return
+      e.target.isContentEditable||e.target.closest('input,textarea,select,.sg-save-panel'))return
    if(!this.root.contains(e.target)&&e.target!==document.body)return
    e.preventDefault()
    this.input.focus()
   }
   this.outside=e=>{
+   if(this.savePanel&&!this.savePanel.contains(e.target)&&!this.saveButton.contains(e.target))this.closeSave()
    if(!this.input.parentElement.contains(e.target)&&!this.catalog.hidden)this.dismiss()
   }
   document.addEventListener('keydown',this.shortcut)
@@ -1002,15 +1154,28 @@ class ServiceGraph {
    if(!e.target.closest('.sg-search,.sg-catalog'))this.dismiss()
   }
   stage.onwheel=e=>{
-   if(e.target.closest('.sg-search,.sg-note-body'))return
+   if(e.target.closest('.sg-search'))return
    e.preventDefault()
    const rect=stage.getBoundingClientRect()
    this.zoom(Math.exp(-e.deltaY*.0015),e.clientX-rect.left,e.clientY-rect.top)
   }
   this.root.onkeydown=e=>{
-   if(e.key==='Escape')this.dismiss()
+   if(this.savePanel&&e.key==='Escape'){
+    this.closeSave()
+    this.saveButton.focus()
+    return
+   }
+   if(e.target.closest('.sg-save-panel'))return
+   if(e.key==='Escape'){
+    this.dismiss()
+    if(this.areaMode){
+     this.cancelArea?.()
+     this.setAreaMode(false)
+     return
+    }
+   }
    if(e.target.closest('input,select,.sg-catalog'))return
-   if((e.ctrlKey||e.metaKey)&&e.key.toLowerCase()==='a'){e.preventDefault();this.select(this.cards.keys())}
+   if((e.ctrlKey||e.metaKey)&&e.key.toLowerCase()==='a'){e.preventDefault();this.select(this.items().keys())}
    if(e.key==='Delete'||e.key==='Backspace'){e.preventDefault();this.remove(this.selected)}
    if(e.key==='Escape')this.select([])
   }
@@ -1018,40 +1183,57 @@ class ServiceGraph {
    if(e.button!==0||e.target.closest('button,a,.sg-tools,.sg-search'))return
    this.stopPan()
    stage.focus()
-   const card=e.target.closest('.sg-card')?.card
+   const area=this.areaMode
+   const card=area?null:e.target.closest('.sg-card')?.card
    const multi=e.shiftKey||e.metaKey||e.ctrlKey
    const before=[...this.selected]
    if(card){
-    const id=card.n.id
+    const id=card.id
     if(multi&&this.selected.has(id)){this.select(before.filter(i=>i!==id));return}
     if(multi)this.select([...before,id])
     else if(!this.selected.has(id))this.select([id])
     card.elem.style.zIndex=String(++this.layer)
    }else if(!multi)this.select([])
    const {x,y,z}=this,rect=stage.getBoundingClientRect()
-   const start=[...this.selected].map(id=>this.cards.get(id)).map(c=>[c,c.x,c.y])
-   const origin=e.target
+   const items=this.items()
+   const start=[...this.selected].map(id=>items.get(id)).map(c=>[c,c.x,c.y])
+   let dragged=false
+   let hits=0
+   const origin=area?stage:e.target
    origin.setPointerCapture(e.pointerId)
    stage.onpointermove=m=>{
     const dx=m.clientX-e.clientX,dy=m.clientY-e.clientY
     if(card){
+     if(!dragged&&Math.hypot(dx,dy)<3)return
+     dragged=true
      for(const [c,a,b] of start){c.x=a+dx/z;c.y=b+dy/z}
-    }else if(multi){
+    }else if(area||multi){
      const left=Math.min(e.clientX,m.clientX)-rect.left,top=Math.min(e.clientY,m.clientY)-rect.top
      Object.assign(this.box.style,{display:'block',left:left+'px',top:top+'px',width:Math.abs(dx)+'px',height:Math.abs(dy)+'px'})
-     const ids=before.slice()
-     for(const [id,c] of this.cards){
+     const ids=[]
+     for(const [id,c] of items){
       if(x+c.x*z<left+Math.abs(dx)&&x+(c.x+WIDTH)*z>left&&y+c.y*z<top+Math.abs(dy)&&y+(c.y+c.elem.offsetHeight)*z>top)ids.push(id)
      }
-     this.select(ids)
+     hits=ids.length
+     this.select(multi?before.concat(ids):ids)
+     return
     }else{this.x=x+dx;this.y=y+dy}
-    this.draw(false)
+    this.draw()
    }
-   stage.onpointerup=stage.onpointercancel=()=>{
+   const finish=cancelled=>{
+    if(area){
+     this.cancelArea=null
+     if(cancelled)this.select(before)
+     else if(hits)this.setAreaMode(false)
+    }
     this.box.style.display='none'
     stage.onpointermove=stage.onpointerup=stage.onpointercancel=null
-    this.save()
+    if(origin.hasPointerCapture(e.pointerId))origin.releasePointerCapture(e.pointerId)
+    if(card&&!multi&&!cancelled&&!dragged)this.select([card.id])
    }
+   if(area)this.cancelArea=()=>finish(true)
+   stage.onpointerup=()=>finish(false)
+   stage.onpointercancel=()=>finish(true)
   }
   this.layer=1
  }

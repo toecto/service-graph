@@ -108,6 +108,23 @@
 
 - [x] Support a JSON Lines inventory assembled by concatenating independent reports. Merge non-adjacent records for the same node before matching connections. Define identity, duplicate handling, conflict diagnostics and migration of the demo and format guide during review.
 
-## Discussion
+## Area selection
 
-Record new change requests here.
+- [x] Add a separate bottom toolbar with a Select area tool using the current frame icon. Highlight it while active. Drag on the desktop to select cards with a rectangle without holding Shift. Return to normal navigation after a nonempty selection. Keep the tool active after an empty selection.
+- [x] Replace the frame icon on the existing Fit all control with the text "Fit". Preserve its behavior.
+
+## Desktop controls and saved links
+
+- [x] A plain click on a card selects it alone, even if it was part of a selection. Shift, Ctrl and Command toggle individual cards. Preserve group movement when dragging an already selected card.
+- [x] Remove individual card close buttons. Move selection removal to a persistent trash button beside Select area. Disable it when nothing is selected. Remove redundant floating removal controls. Keep keyboard selection and deletion.
+- [x] Show only comment text in expanded notes. Remove extra fields such as source from the display. Scale open notes with the graph and let them behave like cards. Support mixed group dragging and selection. Collapse removed notes to icons.
+- [x] Remove Fit and make the zoom percentage fit the entire desktop instead of resetting to 100%.
+- [x] Replace Clear in the header with Save. Only update the URL on explicit save. Open a small dialog containing the current desktop link and a Copy link action. Restore saved cards, positions, states, camera and comment layout. Include catalog filters, grouping and sort order. Keep theme in a cookie.
+
+## Link sharing and comment controls
+
+- [x] Show a compact popover beside Save with the desktop link and a copy button on one row. Close it automatically when the user clicks the desktop.
+- [x] Give every open comment a close button that returns it to its circular icon. Show a separate down arrow or minus button only when the preview differs from the full text. Toggle between preview and full text without closing the comment.
+- [x] Route connection lines around open comment bounds where possible. Recalculate routes when comments open, move, resize or close.
+
+## Discussion

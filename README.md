@@ -39,15 +39,17 @@ When embedding the library, pass the parsed configuration as the optional fourth
 - External systems use orange labels and tinted headers. Hover over a truncated server name to see it in full. The type field selects the header icon, a cube for service or a terminal for process.
 - Click the Sort by label above the results to cycle fields. Use the adjacent arrow to reverse the order.
 - New catalog cards use free space near visible peers or the center. The camera moves only when needed. All recognized links to cards on the desktop appear automatically.
-- Click a comment icon on a line to cycle through a preview, the full text and the collapsed icon. Short comments skip the preview.
+- Click a comment icon to open a preview or the full text for short notes. Use the down arrow to expand, minus to return to the preview, and × to close. Double-clicking the text toggles the preview when available. Drag the note to move it. A dashed line points to its connection.
 - Hover over a connector for 200 ms to inspect it. Adding cards preserves zoom.
-- Drag the background to pan. Use the wheel to zoom and the framing button to fit.
-- Select multiple cards with Shift or drag a rectangle while holding Shift. Use Ctrl+A or Cmd+A inside the desktop to select all. Delete removes the selection.
+- Drag the background to pan. Use the wheel to zoom. Click the zoom percentage to frame all cards and open notes.
+- Click Select area beside the zoom controls and drag a rectangle. The tool turns off after selecting cards and stays active after an empty selection. Press Escape or click the tool again to cancel.
+- Click a card or open note to select it alone. Shift, Ctrl or Cmd toggles membership. Drag a selected item to move the group. Shift-drag the background to extend the selection.
+- Use Select all, Ctrl+A or Cmd+A to select everything. The trash button or Delete removes selected cards from the desktop and collapses selected notes to icons.
 - Double-click a header to cycle states. The state button cycles through connectors, details and the compact view. The document icon stays in the header. Click a connector to trace its links.
-- Copy the address bar URL to keep the current view against the same dataset.
+- Click Save, then the copy icon beside the link. Click outside the panel or press Escape to dismiss it. Only Save updates the URL. The link restores the camera, card and note positions and states, protocol filter, grouping and sort order against the same inventory. Selection and search text are temporary. The theme stays in a local cookie.
 
 ## Data
 
 See the [services.jsonl format guide](SERVICES_FORMAT.md) for field definitions, matching rules, proxy routes and file exchange examples. The [demo inventory](demo/services.jsonl) contains the complete fixture.
 
-Pass the raw JSON Lines text to the constructor. Each node is identified by its server and node name. Use the same spelling across reports. The URL fragment contains these values, so use only sanitized sample data. Call ServiceGraph.inventory(text) to inspect nodes, edges and diagnostics without rendering the desktop.
+Pass the raw JSON Lines text to the constructor. Each node is identified by its server and node name. Use the same spelling across reports. The URL fragment contains these values and connector names for open comments, so use only sanitized sample data. Call ServiceGraph.inventory(text) to inspect nodes, edges and diagnostics without rendering the desktop.

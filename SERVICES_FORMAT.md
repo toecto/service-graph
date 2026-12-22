@@ -104,7 +104,7 @@ A star matches zero or more characters. A question mark matches one character. O
 
 Use `"record":"comment"`. Identify both endpoints with `fromServer`, `fromNode`, `fromConnector` and `toServer`, `toNode`, `toConnector`. Supply nonempty plain `text`. Server naming follows the same rules as for nodes. Reversing the two complete endpoints identifies the same line.
 
-A comment never creates a connection. If a connector has several matches, only the specified pair receives the note. Multiple notes appear under one button with a count. Equal text from the same source is shown once. Click the icon to read the note. Long notes first show the first sentence or five words, whichever ends earlier. Click again for full text and once more to collapse.
+A comment never creates a connection. If a connector has several matches, only the specified pair receives the note. Multiple notes appear under one button with a count. Equal text from the same source is shown once. Click the icon to read the note. Long notes first show the first sentence or five words, whichever ends earlier. Use the down arrow to expand and minus to return to the preview. The close button returns the note to its icon. Only the text appears in the note.
 
 ## Connector diagnostics
 
