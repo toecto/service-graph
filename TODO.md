@@ -127,4 +127,9 @@
 - [x] Give every open comment a close button that returns it to its circular icon. Show a separate down arrow or minus button only when the preview differs from the full text. Toggle between preview and full text without closing the comment.
 - [x] Route connection lines around open comment bounds where possible. Recalculate routes when comments open, move, resize or close.
 
+## Compact links
+
+- [x] When compacting desktop links, support only the new link format. Remove legacy key handling. Keep the current JSON Lines inventory format without compatibility code for earlier file formats.
+- [x] Use stable node and connection references, whole coordinates, zoom in thousandths, native deflate compression and Base64URL.
+
 ## Discussion

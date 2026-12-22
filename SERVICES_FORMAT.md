@@ -110,4 +110,4 @@ A comment never creates a connection. If a connector has several matches, only t
 
 Hover over a connector to inspect its status. A question mark usually means no compatible peer. An exclamation mark identifies missing addresses or broken proxy exits. A warning count indicates multiple matching endpoints. These are inventory observations and can occur even with a valid report.
 
-Use synthetic or sanitized values. Never export credentials, tokens or private infrastructure details. The URL fragment includes server and node names. Files matching `*.local.jsonl` are ignored by Git and never loaded automatically.
+Use synthetic or sanitized values. Never export credentials, tokens or private infrastructure details. Desktop links contain numeric references derived from node and connection identities. No additional ID fields are required. Files matching `*.local.jsonl` are ignored by Git and never loaded automatically.

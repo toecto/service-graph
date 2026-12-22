@@ -34,6 +34,12 @@ Resolve comment rows against exact endpoint pairs in either order after address 
 5. Update the URL fragment only on Save. Show a compact nonmodal panel below Save with a selectable link and copy icon on one row. Dismiss it on outside click or Escape. Include visible IDs, world coordinates, card and open note states, camera, catalog protocol, grouping and sort settings. Resolve notes by endpoint pair regardless of order. Keep search text and selection temporary and theme in a cookie. Recompute edges when restoring. Ignore stale IDs and recover from malformed state. An explicitly empty desktop must remain empty on reload.
 6. Default to a dark theme. Remember a light or dark preference in a cookie. In light mode, use a stronger shadow on cards than on the floating controls to separate cards from the desktop.
 
+## Compact link format
+
+Use only JSON Lines for inventory input. Compute 48-bit references from the upper bits of FNV-1a 64 over UTF-8 keys. Use the server and node name for a card and an unordered pair of named endpoints for a connection. Reject ambiguous references within either index. Do not store the inventory, connector list or comment text in a link.
+
+Encode the camera offsets, zoom in thousandths, card rows, open comment rows and catalog settings as a JSON array. Each row contains the numeric reference, rounded x and y coordinates and display mode. Compress UTF-8 JSON with deflate, then use unpadded Base64URL after `#sg2=`. Limit decoded data to 1 MiB. Only restore the current format. Fall back to the initial layout for older or invalid links.
+
 ## Area selection
 
 Place a separate frame-icon button beside the zoom toolbar. Clicking the zoom percentage fits all cards and open notes. Show a crosshair and highlight the area button while active. Dragging selects intersecting cards and open notes without moving them. Return to navigation after a nonempty selection. An empty selection leaves the tool active. Escape or a second click cancels the mode. Keep Shift selection available independently.

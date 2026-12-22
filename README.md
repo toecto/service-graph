@@ -17,7 +17,7 @@ For embedding, give the host element a height and load the stylesheet and classi
 </script>
 ```
 
-The optional initial rows contain the node key, x, y and state (0 compact, 1 expanded, 2 full). The URL fragment takes priority. Use one instance per page. Call graph.destroy() before removing the host.
+The optional initial rows contain the node key, x, y and state (0 compact, 1 expanded, 2 full). A valid compact link takes priority. Await `graph.ready` before accessing a restored desktop. Use one instance per page. Call graph.destroy() before removing the host.
 
 ## Branding
 
@@ -52,4 +52,12 @@ When embedding the library, pass the parsed configuration as the optional fourth
 
 See the [services.jsonl format guide](SERVICES_FORMAT.md) for field definitions, matching rules, proxy routes and file exchange examples. The [demo inventory](demo/services.jsonl) contains the complete fixture.
 
-Pass the raw JSON Lines text to the constructor. Each node is identified by its server and node name. Use the same spelling across reports. The URL fragment contains these values and connector names for open comments, so use only sanitized sample data. Call ServiceGraph.inventory(text) to inspect nodes, edges and diagnostics without rendering the desktop.
+Pass the raw JSON Lines text to the constructor. Each node is identified by its server and node name. Use the same spelling across reports. Use only sanitized sample data. Call ServiceGraph.inventory(text) to inspect nodes, edges and diagnostics without rendering the desktop.
+
+## Compact desktop links
+
+Save writes a `#sg2=` fragment using the browser's Compression Streams API and Base64URL. Opening a link requires a browser with DecompressionStream support and access to the same inventory. The browser handles the entire operation locally.
+
+Links contain stable numeric references for cards and open comments. Reordering reports does not change these references. Renaming a node or changing its server changes its reference. Renaming a connector affects comments on its connections. Unknown references are skipped. Coordinates round to whole units and zoom to three decimal places.
+
+Only the current link format and JSON Lines inventory are supported. Earlier links and malformed fragments open the initial layout. Compression does not provide confidentiality.

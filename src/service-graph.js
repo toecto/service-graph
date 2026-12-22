@@ -133,7 +133,7 @@ function parseReports(text){
   }else{
    const name=clean(row.name),key=endpointKey(id,name)
    if(!connectors.has(key)){
-    const port={id:name,name}
+    const port={name}
     node.connectors.push(port)
     connectors.set(key,port)
    }
@@ -153,11 +153,10 @@ function parseReports(text){
  return {data:[...nodes.values()],comments,diagnostics}
 }
 function inventory(input){
- const {data,comments,diagnostics}=typeof input==='string'?parseReports(input):{data:input,comments:[],diagnostics:[]}
+ const {data,comments,diagnostics}=parseReports(input)
  const nodes=new Map(),ports=[]
  for(const n of data){
-  if(n.id==null||nodes.has(n.id))throw Error('Invalid node ID')
-  const node={...n,name:n.name||String(n.id),ports:[]}
+  const node={...n,ports:[]}
   nodes.set(node.id,node)
   for(const raw of n.connectors||[]){
    const address=String(raw.address||'').trim()
@@ -170,13 +169,13 @@ function inventory(input){
  const edges=[]
  for(const a of ports){
   if(a.role==='proxy'||a.forwardTo){
-   const ids=[a.forwardTo??[]].flat()
-   for(const id of ids){
-    const b=a.node.ports.find(p=>p.id===id&&p!==a)
+   const names=a.forwardTo??[]
+   for(const name of names){
+    const b=a.node.ports.find(p=>p.name===name&&p!==a)
     if(b){a.routes.push(b);b.routes.push(a)}
     else a.broken=true
    }
-   if(!ids.length)a.broken=true
+   if(!names.length)a.broken=true
   }
   if(!a.right||!a.key||!['in','out','both'].includes(a.direction))continue
   for(const b of ports){
@@ -406,6 +405,63 @@ function notePosition(edge,zoom,occupied){
  }
  return position
 }
+// Use 48 bits of FNV-1a for stable, exactly representable numeric references.
+function linkId(key){
+ let hash=0xcbf29ce484222325n
+ for(const byte of new TextEncoder().encode(key)){
+  hash=BigInt.asUintN(64,(hash^BigInt(byte))*0x100000001b3n)
+ }
+ return Number(hash>>16n)
+}
+function linkIndex(entries){
+ const forward=new Map(),reverse=new Map()
+ for(const [key,item] of entries){
+  const id=linkId(key)
+  if(reverse.has(id))throw Error('Ambiguous desktop link ID')
+  forward.set(item,id)
+  reverse.set(id,item)
+ }
+ return {forward,reverse}
+}
+const linkPrefix='#sg2='
+const maxLinkBytes=1024*1024
+async function encodeDesktop(state){
+ const bytes=new TextEncoder().encode(JSON.stringify(state))
+ if(bytes.length>maxLinkBytes)throw Error('Desktop too large')
+ const stream=new Blob([bytes]).stream().pipeThrough(new CompressionStream('deflate'))
+ const data=new Uint8Array(await new Response(stream).arrayBuffer())
+ let binary=''
+ for(const byte of data)binary+=String.fromCharCode(byte)
+ return linkPrefix+btoa(binary).replaceAll('+','-').replaceAll('/','_').replace(/=+$/,'')
+}
+async function decodeDesktop(hash){
+ const text=hash.slice(linkPrefix.length)
+ if(text.length>maxLinkBytes*2||!/^[A-Za-z0-9_-]+$/.test(text))throw Error('Invalid desktop link')
+ const binary=atob(text.replaceAll('-','+').replaceAll('_','/'))
+ const data=Uint8Array.from(binary,c=>c.charCodeAt(0))
+ const stream=new Blob([data]).stream().pipeThrough(new DecompressionStream('deflate'))
+ const reader=stream.getReader()
+ const decoder=new TextDecoder()
+ let json='',size=0
+ for(;;){
+  const {done,value}=await reader.read()
+  if(done)break
+  size+=value.length
+  if(size>maxLinkBytes){
+   await reader.cancel()
+   throw Error('Desktop too large')
+  }
+  json+=decoder.decode(value,{stream:true})
+ }
+ const [x,y,zoom,cards,notes,settings]=JSON.parse(json+decoder.decode())
+ const valid=rows=>Array.isArray(rows)&&rows.every(row=>Array.isArray(row)&&row.length===4&&
+  row.every(Number.isSafeInteger)&&[0,1,2].includes(row[3]))
+ if(![x,y,zoom].every(Number.isSafeInteger)||zoom<50||zoom>2500||!valid(cards)||!valid(notes)){
+  throw Error('Invalid desktop state')
+ }
+ return {x,y,z:zoom/1000,cards,notes,settings}
+}
+
 class ServiceGraph {
  static nodeKey=nodeKey
  static inventory=inventory
@@ -415,13 +471,8 @@ class ServiceGraph {
   Object.assign(this,inventory(data))
   this.cards=new Map()
   this.notes=new Map()
-  this.legacyKeys=new Map()
-  if(typeof config?.legacyKey==='function'){
-   for(const node of this.nodes.values()){
-    const old=config.legacyKey(node)
-    this.legacyKeys.set(old,this.legacyKeys.has(old)?null:node.id)
-   }
-  }
+  this.nodeLinks=linkIndex([...this.nodes.keys()].map(id=>[id,id]))
+  this.noteLinks=linkIndex([...this.byLine].filter(([,pair])=>pair.notes.length))
   this.selected=new Set()
   this.x=this.y=0
   this.z=1
@@ -489,8 +540,8 @@ class ServiceGraph {
   this.tip.setAttribute('role','tooltip')
   this.hideTip()
   this.events()
-  this.restore(initial)
-  this.hashChange=()=>this.restore(initial)
+  this.hashChange=()=>{this.ready=this.restore(initial)}
+  this.hashChange()
   window.addEventListener('hashchange',this.hashChange)
  }
  theme(light,save=true){
@@ -1054,17 +1105,14 @@ class ServiceGraph {
   this.stage.style.backgroundSize=(24*this.z)+'px '+(24*this.z)+'px'
   this.percent.textContent=Math.round(100*this.z)+'%'
  }
- save(){
+ async save(){
   this.stopPan()
   this.dismiss()
-  const cards=[...this.cards].map(([id,c])=>[id,c.x,c.y,c.mode])
-  const indices=new Map(cards.map(([id],i)=>[id,i]))
-  const notes=[...this.notes].map(([[a,b],c])=>[
-   indices.get(a.node.id),a.name,indices.get(b.node.id),b.name,c.x,c.y,c.mode
+  const rows=(items,index)=>[...items].map(([key,c])=>[
+   index.forward.get(key),Math.round(c.x),Math.round(c.y),c.mode
   ])
-  const state=[this.x,this.y,this.z,cards,notes,this.catalogSettings()]
-  const hash='#sg='+encodeURIComponent(JSON.stringify(state,(_,v)=>typeof v==='number'?+v.toFixed(4):v))
-  if(location.hash!==hash)history.replaceState(history.state,'',hash)
+  const state=[Math.round(this.x),Math.round(this.y),Math.round(this.z*1000),
+   rows(this.cards,this.nodeLinks),rows(this.notes,this.noteLinks),this.catalogSettings()]
   const panel=this.savePanel=el(this.header,'div','sg-save-panel')
   panel.setAttribute('role','dialog')
   panel.setAttribute('aria-label','Save desktop')
@@ -1072,7 +1120,7 @@ class ServiceGraph {
   const url=el(panel,'input','')
   url.setAttribute('aria-label','Desktop link')
   url.readOnly=true
-  url.value=location.href
+  url.placeholder='Preparing link…'
   url.onclick=()=>url.select()
   const copy=button(panel,'copy','Copy link',async()=>{
    try{
@@ -1089,43 +1137,57 @@ class ServiceGraph {
     copy.disabled=true
    }
   })
-  url.focus()
-  url.select()
+  copy.disabled=true
+  try{
+   const hash=await encodeDesktop(state)
+   if(this.savePanel!==panel)return
+   if(location.hash!==hash)history.replaceState(history.state,'',hash)
+   url.value=location.href
+   copy.disabled=false
+   url.focus()
+   url.select()
+  }catch{
+   url.placeholder='Unable to create desktop link'
+  }
  }
  closeSave(){
   this.savePanel?.remove()
   this.savePanel=null
   this.saveButton.setAttribute('aria-expanded','false')
  }
- restore(initial){
+ async restore(initial){
+  const request=this.restoreRequest={}
+  this.closeSave()
   this.stopPan()
   this.hideTip()
+  let state
+  if(location.hash.startsWith(linkPrefix)){
+   this.saveButton.disabled=true
+   try{state=await decodeDesktop(location.hash)}catch{/* Use the initial layout for invalid links. */}
+   if(request!==this.restoreRequest)return
+  }
+  this.saveButton.disabled=false
   for(const c of this.items().values())c.elem.remove()
   this.cards.clear()
   this.notes.clear()
-  let state
-  try{if(location.hash.startsWith('#sg='))state=JSON.parse(decodeURIComponent(location.hash.slice(4)))}catch{}
-  const ok=Array.isArray(state)&&Array.isArray(state[3])&&state.slice(0,3).every(Number.isFinite)&&state[2]>=.05&&state[2]<=2.5
-  const rows=ok?state[3]:initial
-  const ids=rows.map(row=>{
-   if(!Array.isArray(row)||!Number.isFinite(row[1])||!Number.isFinite(row[2])||![0,1,2].includes(row[3]))return
-   const id=this.legacyKeys.get(row[0])??row[0]
-   return this.add(id,row[1],row[2],row[3])?.n.id
-  })
-  if(ok&&Array.isArray(state[4])){
-   for(const row of state[4]){
-    if(!Array.isArray(row))continue
-    const [i,from,j,to,x,y,mode]=row
-    if(!Number.isInteger(i)||!Number.isInteger(j)||!Number.isFinite(x)||!Number.isFinite(y)||![1,2].includes(mode))continue
-    if(!ids[i]||!ids[j]||typeof from!=='string'||typeof to!=='string')continue
-    const pair=this.byLine.get(lineKey(endpointKey(ids[i],from),endpointKey(ids[j],to)))
-    if(pair?.notes.length)this.openNote(pair,x,y,mode)
-   }
+  for(const row of state?state.cards:initial){
+   if(!Array.isArray(row))continue
+   const [key,x,y,mode]=row
+   if(!Number.isFinite(x)||!Number.isFinite(y)||![0,1,2].includes(mode))continue
+   this.add(state?this.nodeLinks.reverse.get(key):key,x,y,mode)
   }
-  this.restoreCatalog(ok?state[5]:null)
+  for(const [key,x,y,mode] of state?.notes||[]){
+   const pair=this.noteLinks.reverse.get(key)
+   if(mode&&pair&&pair.every(p=>this.cards.has(p.node.id)))this.openNote(pair,x,y,mode)
+  }
+  this.restoreCatalog(state?.settings)
   this.select([])
-  if(ok){[this.x,this.y,this.z]=state;this.draw()}
-  else this.fit()
+  if(state){
+   this.x=state.x
+   this.y=state.y
+   this.z=state.z
+   this.draw()
+  }else this.fit()
  }
  setAreaMode(active){
   this.areaMode=active
@@ -1238,6 +1300,8 @@ class ServiceGraph {
   this.layer=1
  }
  destroy(){
+  this.restoreRequest=null
+  this.closeSave()
   this.stopPan()
   this.hideTip()
   window.removeEventListener('hashchange',this.hashChange)
