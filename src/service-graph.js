@@ -4,6 +4,8 @@ const colors = {web:'#589eff', folder:'#ffb55c', socket:'#ae8bff', sftp:'#40d6b1
 const labels = {web:'HTTP',folder:'Folder',socket:'Socket',sftp:'SFTP',database:'Database',queue:'Queue',other:'Other'}
 const modes = ['Collapse','Show connectors','Show details']
 const paths = {
+ locked:'M5 10h14v11H5zM8 10V7a4 4 0 0 1 8 0v3M12 14v3',
+ unlocked:'M5 10h14v11H5zM8 10V7a4 4 0 0 1 8 0M12 14v3',
  server:'M3 4h18v6H3zM3 14h18v6H3zM6 7h1m-1 10h1',
  layout:'M3 3h7v7H3zM14 3h7v7h-7zM3 14h7v7H3zM14 14h7v7h-7z',
  copy:'M9 9h12v12H9zM5 15H3V3h12v2',
@@ -817,13 +819,13 @@ function polishLayout(cards,edges,w,h,deadline){
    if(a.l<b.r+28&&b.l<a.r+28&&a.t<b.b+28&&b.t<a.b+28)return
   }
   const box=flowBox(items)
-  const zoom=Math.max(.05,Math.min(1.15,w/box.w,h/box.h))
+  const fitScale=Math.max(.05,Math.min(1.15,w/box.w,h/box.h))
   for(const c of items){c.card.x=c.x;c.card.y=c.y}
-  const routes=layoutRoutes(edges,cards,zoom,new Map())
+  const routes=layoutRoutes(edges,cards,new Map())
   let cost=0,length=0
   for(const [i,e] of routes.entries()){
    if(performance.now()>=deadline)return
-   for(let j=0;j<i;j++)cost+=crossings(e,routes[j],zoom).length
+   for(let j=0;j<i;j++)cost+=crossings(e,routes[j]).length
    for(const c of items){
     if(c.card.n===e.a.node||c.card.n===e.b.node)continue
     if(cutsBox(e.points,[c.x,c.y,c.x+c.w,c.y+c.h]))cost+=blockedCost
@@ -835,7 +837,7 @@ function polishLayout(cards,edges,w,h,deadline){
    }
    if(cost>best)return
   }
-  cost+=.45/zoom+length/(WIDTH*links.length*6)
+  cost+=.45/fitScale+length/(WIDTH*links.length*6)
   if(cost<best){best=cost;winner=positions()}
  }
  evaluate()
@@ -893,16 +895,12 @@ function polishLayout(cards,edges,w,h,deadline){
 }
 // The final flow placement can undo earlier port alignment. Try the smallest
 // vertical corrections first, checking the actual routed paths after each move.
-function straightenPorts(cards,edges,w,h,deadline,selected,notes,scale){
+function straightenPorts(cards,edges,deadline,selected,notes){
  if(performance.now()>=deadline||cards.size<2)return
  const {groups,members}=layoutModel(cards,edges)
  function measure(){
-  const bounds=[...cards.values()].map(footprint)
-  const width=Math.max(...bounds.map(b=>b[2]))-Math.min(...bounds.map(b=>b[0]))
-  const height=Math.max(...bounds.map(b=>b[3]))-Math.min(...bounds.map(b=>b[1]))
-  const zoom=scale??Math.max(.05,Math.min(1.15,w/width,h/height))
   const regions=serverRegions(cards)
-  const routes=layoutRoutes(edges,cards,zoom,notes,regions)
+  const routes=layoutRoutes(edges,cards,notes,regions)
   const boxes=[...members.values()].map(c=>[c.x,c.y,c.x+c.w,c.y+c.h])
   for(const note of notes.values())boxes.push(footprint(note))
   // Compare headers by server even when the regions change drawing order.
@@ -911,7 +909,7 @@ function straightenPorts(cards,edges,w,h,deadline,selected,notes,scale){
   return routes.map((r,i)=>{
    const straight=r.start[1]===r.end[1]&&r.bounds[3]-r.bounds[1]<1e-6
    const hits=[]
-   for(let j=0;j<i;j++)hits.push(crossings(r,routes[j],zoom).length)
+   for(let j=0;j<i;j++)hits.push(crossings(r,routes[j]).length)
    const blocked=boxes.map(box=>cutsBox(r.points,box))
    return {r,straight,hits,blocked}
   })
@@ -1051,7 +1049,7 @@ function straightenPorts(cards,edges,w,h,deadline,selected,notes,scale){
 }
 // Refine positions in world coordinates. Fixed cards still participate in
 // routing, server membership and scoring, but never enter a move.
-function refineSelection(cards,edges,notes,selected,zoom,deadline,search){
+function refineSelection(cards,edges,notes,selected,deadline,search){
  const round=search.round++
  const phase=round%3
  const {groups,items,links,members}=layoutModel(cards,edges)
@@ -1078,10 +1076,10 @@ function refineSelection(cards,edges,notes,selected,zoom,deadline,search){
    if(w>0&&h>0)overlap+=1000+w*h/1000
    else if(w>-28&&h>-28)overlap+=.8*(1+Math.min(w,h)/28)
   }
-  const routes=layoutRoutes(edges,cards,zoom,notes,regions)
+  const routes=layoutRoutes(edges,cards,notes,regions)
   let hits=0,blocked=0,turns=0,length=0,bends=0,travel=0
   for(const [i,r] of routes.entries()){
-   for(let j=0;j<i;j++)hits+=crossings(r,routes[j],zoom).length
+   for(let j=0;j<i;j++)hits+=crossings(r,routes[j]).length
    for(const c of items){
     if(c.card.n===r.a.node||c.card.n===r.b.node)continue
     if(cutsBox(r.points,[c.x,c.y,c.x+c.w,c.y+c.h]))blocked++
@@ -1399,7 +1397,7 @@ function traceCurve(edge,controls){
 }
 // Later connections pass above earlier ones. Mask only actual intersections,
 // leaving parallel lines, shared endpoints and other protocols untouched.
-function crossings(lower,upper,zoom){
+function crossings(lower,upper){
  const [l,t,r,b]=lower.bounds,[L,T,R,B]=upper.bounds
  if(r<L||R<l||b<T||B<t)return []
  const hits=[]
@@ -1414,9 +1412,9 @@ function crossings(lower,upper,zoom){
    const p=((a-x)*ey-(c-y)*ex)/det,q=((a-x)*dy-(c-y)*dx)/det
    if(p<0||p>1||q<0||q>1)continue
    const px=x+dx*p,py=y+dy*p
-   if([lower.start,lower.end,upper.start,upper.end].some(([sx,sy])=>Math.hypot(px-sx,py-sy)*zoom<4))continue
+   if([lower.start,lower.end,upper.start,upper.end].some(([sx,sy])=>Math.hypot(px-sx,py-sy)<4))continue
    const sine=Math.abs(det)/(Math.hypot(dx,dy)*Math.hypot(ex,ey))
-   hits.push([px,py,Math.min(4/zoom,(0.8+1/zoom)/sine)])
+   hits.push([px,py,Math.min(4,1.8/sine)])
   }
  }
  return hits
@@ -1443,8 +1441,8 @@ function routePenalty(edge){
  const backtrack=dx<=0 ? .85+Math.min(1.2,(dy-dx)*turns/1200) : dy>2*dx ? .12 : 0
  return backtrack+(edge.angular ? .6 : edge.detour ? .16 : 0)+(edge.throughRegion ? .3 : 0)
 }
-function avoidBlocks(edge,boxes,lanes,routes,zoom,soft=false){
- const spacing=Math.min(28,Math.max(8,10/zoom))
+function avoidBlocks(edge,boxes,lanes,routes,soft=false){
+ const spacing=laneSpacing
  const [left,top,right,bottom]=edge.bounds
  if(!boxes.some(box=>box[0]<right&&box[2]>left&&box[1]<bottom&&box[3]>top&&cutsBox(edge.points,box)))return
  const {start:[x,y],end:[u,v],mid}=edge
@@ -1518,7 +1516,7 @@ function avoidBlocks(edge,boxes,lanes,routes,zoom,soft=false){
    if(other===edge)continue
    // Connections between the same collapsed ports share both exit stems.
    if(other.start[0]===x&&other.start[1]===y&&other.end[0]===u&&other.end[1]===v)continue
-   hits+=crossings(path,other,zoom).length
+   hits+=crossings(path,other).length
    if(hits>limit)break
   }
   return hits
@@ -1544,12 +1542,14 @@ function avoidBlocks(edge,boxes,lanes,routes,zoom,soft=false){
  return true
 }
 
-function layoutRoutes(edges,cards,zoom,notes,regions=serverRegions(cards)){
+// All routing distances are in desktop units, independent of the camera.
+const laneSpacing=10
+function layoutRoutes(edges,cards,notes,regions=serverRegions(cards)){
  const boxes=[...notes.values()].map(c=>[c.x-7,c.y-7,c.x+WIDTH+7,c.y+c.elem.offsetHeight+7])
  for(const c of cards.values())boxes.push([c.x,c.y,c.x+WIDTH,c.y+c.elem.offsetHeight])
  for(const g of regions)boxes.push([g.left,g.top,g.right,g.top+30])
  const routes=[],runs=[]
- const gap=10/zoom
+ const gap=laneSpacing
  function anchor(card,port){
   const offset=card.mode?port.elem.offsetTop+port.elem.offsetHeight/2:card.elem.offsetHeight/2
   return [card.x+(port.right?WIDTH:0),card.y+offset]
@@ -1572,14 +1572,14 @@ function layoutRoutes(edges,cards,zoom,notes,regions=serverRegions(cards)){
    }
   }
   routes.push(edge)
-  if(u<x||(u>x&&Math.abs(y-v)*zoom<1)){
+  if(u<x||(u>x&&Math.abs(y-v)<1)){
    runs.push({edge,lo:Math.min(x,u),hi:Math.max(x,u),original:edge.mid,lane:edge.mid})
   }
  }
  // Keep the first run in place. Reserve the original heights of unrelated runs.
  const overlaps=(a,b)=>a.lo<b.hi&&b.lo<a.hi
  for(const [i,run] of runs.entries()){
-  const shared=runs.slice(0,i).some(other=>overlaps(run,other)&&Math.abs(run.original-other.original)*zoom<1)
+  const shared=runs.slice(0,i).some(other=>overlaps(run,other)&&Math.abs(run.original-other.original)<1)
   if(!shared)continue
   for(let n=1;n<=2*runs.length+2;n++){
    const lane=run.edge.mid+(n%2?1:-1)*Math.ceil(n/2)*gap
@@ -1613,8 +1613,8 @@ function layoutRoutes(edges,cards,zoom,notes,regions=serverRegions(cards)){
   const foreign=padded.filter((box,i)=>regions[i].server!==edge.a.node.server&&regions[i].server!==edge.b.node.server)
   const touches=([l,t,r,b])=>l<edge.bounds[2]&&r>edge.bounds[0]&&t<edge.bounds[3]&&b>edge.bounds[1]&&cutsBox(edge.points,[l,t,r,b])
   if(!foreign.some(touches)&&!boxes.some(touches))continue
-  if(foreign.length&&avoidBlocks(edge,boxes.concat(foreign),runs,routes,zoom,true))continue
-  avoidBlocks(edge,boxes,runs,routes,zoom)
+  if(foreign.length&&avoidBlocks(edge,boxes.concat(foreign),runs,routes,true))continue
+  avoidBlocks(edge,boxes,runs,routes)
   edge.throughRegion=foreign.some(touches)
  }
  return routes
@@ -1625,8 +1625,7 @@ function commentPreview(text){
  const length=Math.min(5,end<0?words.length:end+1)
  return length<words.length?words.slice(0,length).join(' ')+'…':text
 }
-// Pick a fraction of the path in world coordinates. Parallel lanes may
-// shift with zoom, but their badges must not switch sides of the arrow.
+// Keep each badge at a stable fraction of the routed path.
 function notePosition(edge,occupied){
  const {pair,points,start,end,marker:[mx,my]}=edge
  const key=[...start,...end].join(',')
@@ -1714,16 +1713,17 @@ async function decodeDesktop(hash){
   json+=decoder.decode(value,{stream:true})
  }
  const payload=JSON.parse(json+decoder.decode())
- if(!Array.isArray(payload)||![3,6].includes(payload.length))throw Error('Invalid desktop state')
+ if(!Array.isArray(payload)||![3,4,6].includes(payload.length))throw Error('Invalid desktop state')
  // Earlier sg2 links included the camera before the three desktop fields.
- const [cards,notes,settings]=payload.slice(-3)
+ const [cards,notes,settings,locked=false]=payload.length===6?payload.slice(3):payload
+ if(typeof locked!=='boolean')throw Error('Invalid desktop lock')
  const valid=rows=>Array.isArray(rows)&&rows.every(row=>Array.isArray(row)&&row.length===4&&
   Number.isSafeInteger(row[0])&&Number.isSafeInteger(row[1])&&
   typeof row[2]==='number'&&Number.isSafeInteger(row[2]*2)&&[0,1,2].includes(row[3]))
  if(!valid(cards)||!valid(notes)){
   throw Error('Invalid desktop state')
  }
- return {cards,notes,settings}
+ return {cards,notes,settings,locked}
 }
 
 async function backgroundLayout(input,signal){
@@ -1747,7 +1747,7 @@ async function backgroundLayout(input,signal){
  }
  return computeLayout(input,signal)
 }
-async function computeLayout({cards,edges,notes,w,h,ids,zoom,budget,previous},signal){
+async function computeLayout({cards,edges,notes,w,h,ids,budget,previous},signal){
  if(signal)await new Promise(resolve=>requestAnimationFrame(()=>setTimeout(resolve,0)))
  if(signal?.aborted)return null
  const start=performance.now(),deadline=start+budget
@@ -1771,17 +1771,16 @@ async function computeLayout({cards,edges,notes,w,h,ids,zoom,budget,previous},si
  const end=deadline-Math.min(310,budget*.24)
  let idle=0
  while(idle<3&&performance.now()<end){
-  const before=position(),box=bounds()
-  const scale=ids?zoom:Math.max(.05,Math.min(1.15,w/box.w,h/box.h))
+  const before=position()
   search.together=serverRegions(cards).flatMap(g=>g.cards.slice(1).map(c=>[g.cards[0],c]))
-  refineSelection(cards,edges,fixed,ids,scale,Math.min(end,performance.now()+180),search)
+  refineSelection(cards,edges,fixed,ids,Math.min(end,performance.now()+180),search)
   idle=before===position()?idle+1:0
  }
- straightenPorts(cards,edges,w,h,deadline,ids,fixed,ids?zoom:null)
+ straightenPorts(cards,edges,deadline,ids,fixed)
  const changed=!previous||initial!==position()
  if(!ids&&notes.size&&changed){
   const regions=serverRegions(cards)
-  arrangeNotes(notes,layoutRoutes(edges,cards,1,new Map(),regions),regions,cards)
+  arrangeNotes(notes,layoutRoutes(edges,cards,new Map(),regions),regions,cards)
  }
  return {changed,search:{round:search.round,seen:search.seen},
   cards:[...cards].map(([id,c])=>[id,c.x,c.y]),
@@ -1832,6 +1831,9 @@ class ServiceGraph {
    this.header.addEventListener('focusin',e=>{if(!issues.contains(e.target))issues.open=false})
   }
   this.counter=el(this.header,'span','sg-count')
+  this.locked=false
+  this.lockButton=button(this.header,'unlocked','Lock desktop',()=>this.setLocked(!this.locked))
+  this.lockButton.classList.add('sg-lock')
   const save=this.saveButton=button(this.header,'save','Save desktop',()=>this.savePanel?this.closeSave():this.save())
   save.setAttribute('aria-haspopup','dialog')
   save.setAttribute('aria-expanded','false')
@@ -1876,7 +1878,10 @@ class ServiceGraph {
    if(!control.hasAttribute('aria-label'))control.setAttribute('aria-label',title)
    control.setAttribute('aria-keyshortcuts',shortcut)
    for(const code of codes)this.toolKeys.set(code,control)
-   const show=()=>{if(control!==this.layoutButton||!this.layoutJob)this.describeTool(control,title,keys)}
+   const show=()=>{
+    if(control===this.layoutButton&&this.layoutJob)return
+    this.describeTool(control,control===this.lockButton?control.getAttribute('aria-label'):title,keys)
+   }
    const hide=()=>{if(this.tipOwner===control)this.hideTip()}
    control.addEventListener('pointerenter',e=>{if(e.pointerType!=='touch')show()})
    control.addEventListener('pointerleave',hide)
@@ -1884,6 +1889,7 @@ class ServiceGraph {
    control.addEventListener('blur',hide)
    control.addEventListener('click',hide)
   }
+  bind(this.lockButton,['K'],'K','KeyK')
   bind(this.input,['/'],'/')
   bind(this.areaButton,['A'],'A','KeyA')
   bind(this.layoutButton,['L'],'L','KeyL')
@@ -1903,6 +1909,18 @@ class ServiceGraph {
   this.hashChange=()=>{this.ready=this.restore(initial)}
   this.hashChange()
   window.addEventListener('hashchange',this.hashChange)
+ }
+ setLocked(locked){
+  this.cancelLayout()
+  this.hideTip()
+  this.closeSave()
+  this.locked=locked
+  this.root.classList.toggle('sg-locked',locked)
+  this.lockButton.innerHTML=icon(locked?'locked':'unlocked')
+  this.lockButton.setAttribute('aria-pressed',String(locked))
+  this.lockButton.setAttribute('aria-label',locked?'Unlock desktop':'Lock desktop')
+  for(const b of this.world.querySelectorAll('.sg-head button,.sg-note-actions button'))b.disabled=locked
+  this.updateEditingTools()
  }
  theme(light,save=true){
   this.root.dataset.theme=light?'light':'dark'
@@ -2124,6 +2142,7 @@ class ServiceGraph {
   if(this.cards.has(id))return this.cards.get(id)
   const n=this.nodes.get(id)
   if(!n)return
+  if(this.locked)this.setLocked(false)
   const elem=el(this.world,'article','sg-card')
   const c={id,n,x,y,mode,elem}
   elem.card=c
@@ -2258,7 +2277,7 @@ class ServiceGraph {
    doc.rel='noopener noreferrer'
   }else doc.setAttribute('aria-disabled','true')
   const cycle=()=>this.change(c,(mode+1)%3)
-  button(row,['plus','down','minus'][mode],modes[(mode+1)%3],cycle)
+  button(row,['plus','down','minus'][mode],modes[(mode+1)%3],cycle).disabled=this.locked
   el(head,'strong','sg-title',n.name)
   head.ondblclick=e=>{if(!e.target.closest('button,a'))cycle()}
   if(!mode)return
@@ -2289,6 +2308,7 @@ class ServiceGraph {
   }
  }
  change(c,mode){
+  if(this.locked)return
   this.stopPan()
   this.hideTip()
   c.mode=mode
@@ -2296,6 +2316,8 @@ class ServiceGraph {
   this.draw()
  }
  traverse(source,port){
+  // Preserve existing display modes throughout a multi-target or proxy traversal.
+  const preserveModes=this.locked
   const added=[],origin=this.placementCenter()
   const visited=new Set(),found=new Set()
   const step=p=>{
@@ -2308,7 +2330,7 @@ class ServiceGraph {
     const mode=q.routes.length?0:1
     const fresh=!this.cards.has(id)
     const dest=this.add(id,0,0,mode)
-    if(dest.mode!==mode&&(!mode||!dest.mode)){
+    if(!preserveModes&&dest.mode!==mode&&(!mode||!dest.mode)){
      dest.mode=mode
      this.render(dest)
     }
@@ -2322,12 +2344,13 @@ class ServiceGraph {
  }
  lines(highlight){
   const parts=[]
-  const routes=layoutRoutes(this.edges,this.cards,this.z,this.notes,this.regionLayout)
+  this.routes??=layoutRoutes(this.edges,this.cards,this.notes,this.regionLayout)
+  const routes=this.routes
   for(const [i,edge] of routes.entries()){
    const {a,b,start:[x,y],end:[u,v],path:d,marker:[midX,midY,angle]}=edge
    const holes=[]
    for(let j=i+1;j<routes.length;j++){
-    if(a.kind===routes[j].a.kind)holes.push(...crossings(edge,routes[j],this.z))
+    if(a.kind===routes[j].a.kind)holes.push(...crossings(edge,routes[j]))
    }
    let mask=''
    if(holes.length){
@@ -2356,6 +2379,14 @@ class ServiceGraph {
   return new Map([...this.cards,...this.notes])
  }
  cycleNote(pair){
+  if(this.locked){
+   const target=this.notes.get(pair)?.elem||pair.badge
+   this.hideTip()
+   this.tip.replaceChildren()
+   for(const note of pair.notes)el(this.tip,'div','sg-note-row',note.text)
+   this.positionTip(target,true)
+   return
+  }
   const current=this.notes.get(pair)
   const long=pair.notes.some(n=>commentPreview(n.text)!==n.text)
   if(current&&!long)return
@@ -2384,6 +2415,7 @@ class ServiceGraph {
    button(actions,mode===1?'down':'minus',mode===1?'Show full comments':'Show preview',()=>this.cycleNote(pair))
   }
   button(actions,'close','Close comments',()=>this.remove([pair]))
+  for(const b of actions.children)b.disabled=this.locked
   for(const n of pair.notes)el(elem,'div','sg-note-row',mode===1?commentPreview(n.text):n.text)
   elem.ondblclick=e=>{if(!e.target.closest('button'))this.cycleNote(pair)}
  }
@@ -2403,6 +2435,7 @@ class ServiceGraph {
     bubble.innerHTML=icon('comment')
     if(pair.notes.length>1)el(bubble,'small','',pair.notes.length)
     badge.onclick=()=>this.cycleNote(pair)
+    badge.onmouseleave=badge.onblur=()=>{if(this.locked)this.hideTip()}
    }
    const badge=pair.badge,note=this.notes.get(pair)
    badge.hidden=!!note
@@ -2418,7 +2451,6 @@ class ServiceGraph {
     badge.setAttribute('aria-label','Show comments')
     badge.style.left=x+'px'
     badge.style.top=y+'px'
-    badge.style.transform='translate(-50%,-50%) scale('+1/this.z+')'
     badge.style.setProperty('--c',colors[edge.a.kind])
    }
   }
@@ -2434,17 +2466,18 @@ class ServiceGraph {
    }
   }
  }
- updateLayoutButton(){
+ updateEditingTools(){
   const notesOnly=this.selected.size>0&&![...this.selected].some(id=>this.cards.has(id))
-  this.layoutButton.disabled=!this.cards.size||notesOnly
+  this.layoutButton.disabled=this.locked||!this.cards.size||notesOnly
+  this.trash.disabled=this.locked||!this.selected.size
  }
  select(ids){
   this.selected=new Set(ids)
   for(const [id,c] of this.items())c.elem.classList.toggle('chosen',this.selected.has(id))
-  this.trash.disabled=!this.selected.size
-  this.updateLayoutButton()
+  this.updateEditingTools()
  }
  remove(ids){
+  if(this.locked)return
   this.stopPan()
   this.hideTip()
   for(const id of ids){
@@ -2547,7 +2580,7 @@ class ServiceGraph {
    if(note)notes.set(edge,{index:noteOrder.get(pair),x:note.x,y:note.y,elem:{offsetHeight:note.elem.offsetHeight}})
   }
   const w=Math.max(160,this.stage.clientWidth-64),h=Math.max(160,this.stage.clientHeight-132)
-  return {cards,edges,notes,w,h,ids,budget,zoom:this.z,previous:this.layoutSearch}
+  return {cards,edges,notes,w,h,ids,budget,previous:this.layoutSearch}
  }
  cancelLayout(){
   this.layoutPresses=0
@@ -2555,7 +2588,7 @@ class ServiceGraph {
   this.layoutJob?.abort()
  }
  async autoLayout(){
-  if(!this.cards.size||this.layoutButton.disabled)return
+  if(this.locked||!this.cards.size||this.layoutButton.disabled)return
   if(this.layoutJob&&!this.layoutJob.signal.aborted){
    this.layoutQueue++
    return this.layoutDone
@@ -2630,7 +2663,7 @@ class ServiceGraph {
   this.x=x-(x-this.x)*next/this.z
   this.y=y-(y-this.y)*next/this.z
   this.z=next
-  this.draw()
+  this.paintCamera()
  }
  draw(){
   for(const c of this.items().values()){
@@ -2638,13 +2671,15 @@ class ServiceGraph {
    c.elem.style.top=c.y+'px'
   }
   this.renderRegions()
-  this.updateLayoutButton()
+  this.routes=null
+  this.updateEditingTools()
   this.paintCamera()
   this.counter.textContent=this.cards.size+' / '+this.nodes.size
   this.empty.hidden=!!this.cards.size
   this.lines()
  }
  paintCamera(){
+  this.world.style.setProperty('--sg-badge-scale',String(1/this.z))
   this.world.style.transform='translate('+this.x+'px,'+this.y+'px) scale('+this.z+')'
   this.stage.style.backgroundPosition=this.x+'px '+this.y+'px'
   const pitch=24*this.z*2**Math.max(0,Math.ceil(Math.log2(.5/this.z)))
@@ -2657,7 +2692,7 @@ class ServiceGraph {
   const rows=(items,index)=>[...items].map(([key,c])=>[
    index.forward.get(key),Math.round(c.x),Math.round(c.y*2)/2,c.mode
   ])
-  const state=[rows(this.cards,this.nodeLinks),rows(this.notes,this.noteLinks),this.catalogSettings()]
+  const state=[rows(this.cards,this.nodeLinks),rows(this.notes,this.noteLinks),this.catalogSettings(),this.locked]
   const panel=this.savePanel=el(this.header,'div','sg-save-panel')
   panel.setAttribute('role','dialog')
   panel.setAttribute('aria-label','Save desktop')
@@ -2717,6 +2752,7 @@ class ServiceGraph {
   for(const c of this.items().values())c.elem.remove()
   this.cards.clear()
   this.notes.clear()
+  this.locked=false
   for(const row of state?state.cards:initial){
    if(!Array.isArray(row))continue
    const [key,x,y,mode]=row
@@ -2728,6 +2764,7 @@ class ServiceGraph {
    if(mode&&pair&&pair.every(p=>this.cards.has(p.node.id)))this.openNote(pair,x,y,mode)
   }
   this.restoreCatalog(state?.settings)
+  this.setLocked(state?.locked??false)
   this.select([])
   this.layoutSnapshot=null
   this.fit()
@@ -2795,6 +2832,7 @@ class ServiceGraph {
    this.zoom(Math.exp(-e.deltaY*.0015),e.clientX-rect.left,e.clientY-rect.top)
   }
   this.root.onkeydown=e=>{
+   if(e.key==='Escape')this.hideTip()
    if(this.savePanel&&e.key==='Escape'){
     this.closeSave()
     this.saveButton.focus()
@@ -2845,6 +2883,7 @@ class ServiceGraph {
    stage.onpointermove=m=>{
     const dx=m.clientX-e.clientX,dy=m.clientY-e.clientY
     if(card||group){
+     if(this.locked)return
      if(!dragged&&Math.hypot(dx,dy)<3)return
      dragged=true
      for(const [c,a,b] of start){c.x=a+dx/z;c.y=b+dy/z}
@@ -2862,6 +2901,8 @@ class ServiceGraph {
      if(!dragged&&Math.hypot(dx,dy)<3)return
      dragged=true
      this.x=x+dx;this.y=y+dy
+     this.paintCamera()
+     return
     }
     this.draw()
    }
@@ -2896,7 +2937,7 @@ class ServiceGraph {
   this.root.onpointerdown=null
   this.root.onkeydown=null
   this.root.replaceChildren()
-  this.root.classList.remove('sg')
+  this.root.classList.remove('sg','sg-locked')
  }
 }
 // A classic worker loads the same local script and runs only the geometry code.

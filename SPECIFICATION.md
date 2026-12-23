@@ -34,11 +34,17 @@ Resolve comment rows against exact endpoint pairs in either order after address 
 5. Update the URL fragment only on Save. Show a compact nonmodal panel below Save with a selectable link and copy icon on one row. Dismiss it on outside click or Escape. Include visible IDs, world coordinates, card and open note states, catalog protocol, grouping and sort settings. Resolve notes by endpoint pair regardless of order. Keep search text and selection temporary and theme in a cookie. Recompute edges when restoring. Ignore stale IDs and recover from malformed state. An explicitly empty desktop must remain empty on reload.
 6. Default to a dark theme. Remember a light or dark preference in a cookie. In light mode, use a stronger shadow on cards than on the floating controls to separate cards from the desktop.
 
+## Desktop lock
+
+Use a padlock beside Save and the K shortcut to toggle Locked. Start unlocked. Cancel active or queued layout work when locking. Disable Auto layout, removal and card and comment state buttons. Guard dragging, double-clicks and keyboard commands as well. Keep the camera, selection, search, connector inspection, documentation and Save available. Show comment text without opening or resizing a block.
+
+Unlock only on actual insertion of a new card through the catalog or a connector, including proxy traversal. Preserve existing display modes throughout a traversal that started locked. Following existing links, missing targets and duplicate requests must leave the lock intact. Save the flag only on explicit Save.
+
 ## Compact link format
 
 Use only JSON Lines for inventory input. Compute 48-bit references from the upper bits of FNV-1a 64 over UTF-8 keys. Use the server and node name for a card and an unordered pair of named endpoints for a connection. Reject ambiguous references within either index. Do not store the inventory, connector list or comment text in a link.
 
-Encode card rows, open comment rows and catalog settings as a three-element JSON array. Omit camera position and zoom. Fit the restored cards and comments to the current viewport. Each row contains the numeric reference, x rounded to a pixel and y rounded to half a pixel and display mode. Compress UTF-8 JSON with deflate, then use unpadded Base64URL after `#sg2=`. Limit decoded data to 1 MiB. When reading six-element sg2 links, discard the three leading camera fields. Fall back to the initial layout for invalid links.
+Encode card rows, open comment rows, catalog settings and a boolean lock flag as a four-element JSON array. Restore links without a flag as unlocked. Omit camera position and zoom. Fit the restored cards and comments to the current viewport. Each row contains the numeric reference, x rounded to a pixel and y rounded to half a pixel and display mode. Compress UTF-8 JSON with deflate, then use unpadded Base64URL after `#sg2=`. Limit decoded data to 1 MiB. When reading six-element sg2 links, discard the three leading camera fields. Fall back to the initial layout for invalid links.
 
 ## Server regions
 
@@ -95,7 +101,7 @@ Use custom tooltips and aria-keyshortcuts for the toolbar controls. After 200 ms
 
 ## Connection routing
 
-Use smooth cubic Bézier curves with fixed connector anchors. Only separate horizontal runs that overlap on the same line. Keep the first run in place and offset the others in 10 screen-pixel steps. Move direction arrows with their respective runs. When a returning curve would pass behind either endpoint card, move its horizontal run into the free vertical gap between the two cards. At same-color crossings keep the later connection continuous and reduce the lower stroke opacity by 25% in a narrow region around the crossing. Preserve shared endpoints and different-color crossings. Recalculate on layout and scale changes. Use Web Store above Cart Service as a visual reference.
+Use smooth cubic Bézier curves with fixed connector anchors. Only separate horizontal runs that overlap on the same line. Keep the first run in place and offset the others in 10 desktop-unit steps. Move direction arrows with their respective runs. When a returning curve would pass behind either endpoint card, move its horizontal run into the free vertical gap between the two cards. At same-color crossings keep the later connection continuous and reduce the lower stroke opacity by 25% in a narrow region around the crossing. Preserve shared endpoints and different-color crossings. Compute routes, crossings, detours and parallel spacing in desktop coordinates. Reuse routes while panning, zooming or highlighting ports. Invalidate them when geometry changes. Keep the camera out of layout route scoring. Use Web Store above Cart Service as a visual reference.
 
 Leave a 12-unit margin around unrelated server regions when possible. Exempt the source and destination servers from this margin. Allow crossing the background of a foreign region if the alternative adds crossings or excessive travel. When the initial curve crosses a card, server header or open comment, try bounded rounded detours through free space between blocks or around their perimeter. Reserve up to two nearby parallel runs per corridor across all protocols. Prefer fewer crossings, then favor smooth curves with horizontal tangents over angular detours. Keep rounded corners as a fallback in tight corridors. Keep the original route if no clear candidate avoids extra crossings or excessive travel. Check that Supplier Portal can route above both headers to Inventory Service with Warehouse Sync between the endpoints.
 

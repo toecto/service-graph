@@ -36,6 +36,8 @@ When embedding the library, pass the parsed configuration as the optional fourth
 
 ## Navigation
 
+- Click the padlock beside Save or press K to toggle **Locked**. Cards, server groups and open comments stay in place. Display modes, removal and Auto layout are disabled. You can still pan, zoom, select items, read comments and use search. Adding a new card from search or a connector unlocks the desktop automatically. Visiting an existing card keeps it locked. Click Save to include the current lock state in the link.
+
 - Search with / or the search box. Use the arrow keys and Enter to choose a result.
 - Focus global search to open the catalog. Type to narrow the inventory or clear the query to show all nodes matching the active filters. Click outside or press Escape to dismiss it. Toggle Group by subsystem to switch between grouped and flat results. Select an On table result to center its existing card without changing the zoom.
 - The server name appears in a colored strip above its cards. Drag the strip to move that group. Hold Shift, Ctrl or Cmd and click the strip to add the group to your selection. Repeat to deselect the group. Cards on the same server share a region at any distance if the combined rectangle stays clear of cards on other or unknown servers. Lines and notes do not block merging. Cards with no server have no region.
@@ -45,7 +47,7 @@ When embedding the library, pass the parsed configuration as the optional fourth
 - Cards added from search or a connector prefer free space in their server region. Placement checks all directions and balances desktop growth against connection crossings, port alignment and camera movement. Existing cards stay in place. The camera moves only when needed. All recognized links to cards on the desktop appear automatically. Lines try to leave a small gap around unrelated server regions, including their headers. In crowded areas they can pass behind cards to avoid extra crossings or dense bundles.
 - Comment icons keep their screen size and relative position on the line during zoom. Click a comment icon to open a preview or the full text for short notes. Use the down arrow to expand, minus to return to the preview, and × to close. Double-clicking the text toggles the preview when available. Drag the note to move it. A dashed line points to its connection.
 - Hover over a connector for 200 ms to inspect it. Adding cards preserves zoom.
-- Drag the background to pan without losing your selection. Click empty space to clear it. Use the wheel to zoom. Click the zoom percentage to frame all cards and open notes.
+- Drag the background to pan without losing your selection. Click empty space to clear it. Use the wheel to zoom. Panning and zooming preserve the routes and positions of connection markers. Click the zoom percentage to frame all cards and open notes.
 - Click Select area beside the zoom controls and drag a rectangle. The tool turns off after selecting cards and stays active after an empty selection. Press Escape or click the tool again to cancel.
 - Click a card or open note to select it alone. Shift, Ctrl or Cmd toggles membership. Drag a selected item to move the group. Shift-drag the background to extend the selection.
 - Use Select all, Ctrl+A or Cmd+A to select everything. The trash button or Delete removes selected cards from the desktop and collapses selected notes to icons.
@@ -60,6 +62,7 @@ Hover over a tool for 200 ms or focus it with the keyboard to see its name and s
 | --- | --- |
 | A | Toggle area selection |
 | L | Run or continue Auto layout |
+| K | Lock or unlock the desktop |
 | F | Fit all cards and notes |
 | + or − | Zoom in or out |
 | T | Switch theme |

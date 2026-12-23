@@ -209,4 +209,10 @@
 - [x] Increase the search budget from 850 ms to 2 seconds starting with the third consecutive request.
 - [x] Show an animated clock above the button without dimming the canvas. Queue repeat requests and cancel stale work.
 
+## Camera and locked desktops
+
+- [x] Keep route geometry and crossing calculations independent of pan and zoom.
+- [x] Save and restore the lock flag. Disable movement, state changes, removal and automatic layout while locked.
+- [x] Automatically unlock when search or traversal adds a new card. Preserve the lock when navigating existing cards.
+
 ## Discussion

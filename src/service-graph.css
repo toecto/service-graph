@@ -166,7 +166,7 @@
 @media(max-width:385px){.sg-controls{grid-template-columns:1fr;gap:4px}}
 
 /* Collapsed icons stay readable independently of camera scale. */
-.sg .sg-note{position:absolute;width:22px;height:22px;border-radius:50%;background:var(--panel);color:var(--c);border:1px solid var(--c);box-shadow:0 2px 6px #0002;z-index:1}
+.sg .sg-note{position:absolute;transform:translate(-50%,-50%) scale(var(--sg-badge-scale,1));width:22px;height:22px;border-radius:50%;background:var(--panel);color:var(--c);border:1px solid var(--c);box-shadow:0 2px 6px #0002;z-index:1}
 .sg .sg-note:hover{z-index:2147483646;background:var(--hover)}
 .sg-bubble{display:grid;place-items:center;width:100%;height:100%}
 .sg-bubble svg{width:14px;height:14px}
@@ -207,3 +207,7 @@
 }
 @keyframes sg-tick{to{transform:rotate(360deg)}}
 @media (prefers-reduced-motion:reduce){.sg-layout-clock::after{animation:none;transform:rotate(45deg)}}
+.sg .sg-lock[aria-pressed=true]{background:var(--hover);color:var(--accent);box-shadow:inset 0 0 0 1px var(--accent)}
+.sg-locked .sg-card,.sg-locked .sg-region-bar,.sg-locked button:disabled{cursor:default}
+.sg-locked button:disabled:hover{background:none;color:var(--muted)}
+@media(max-width:450px){.sg-top>.sg-btn>span{display:none}.sg-top>.sg-btn{min-width:30px;padding:0 5px}}
