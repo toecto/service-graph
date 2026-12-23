@@ -828,7 +828,7 @@ function polishLayout(cards,edges,w,h,deadline){
     if(c.card.n===e.a.node||c.card.n===e.b.node)continue
     if(cutsBox(e.points,[c.x,c.y,c.x+c.w,c.y+c.h]))cost+=blockedCost
    }
-   if(e.start[0]>e.end[0])cost+=.7
+   cost+=routePenalty(e)
    for(let j=1;j<e.points.length;j++){
     const [x,y]=e.points[j-1],[u,v]=e.points[j]
     length+=Math.hypot(u-x,v-y)
@@ -893,18 +893,18 @@ function polishLayout(cards,edges,w,h,deadline){
 }
 // The final flow placement can undo earlier port alignment. Try the smallest
 // vertical corrections first, checking the actual routed paths after each move.
-function straightenPorts(cards,edges,w,h,deadline){
+function straightenPorts(cards,edges,w,h,deadline,selected,notes,scale){
  if(performance.now()>=deadline||cards.size<2)return
- const {groups,members,links}=layoutModel(cards,edges)
- if(!links.length)return
+ const {groups,members}=layoutModel(cards,edges)
  function measure(){
   const bounds=[...cards.values()].map(footprint)
   const width=Math.max(...bounds.map(b=>b[2]))-Math.min(...bounds.map(b=>b[0]))
   const height=Math.max(...bounds.map(b=>b[3]))-Math.min(...bounds.map(b=>b[1]))
-  const zoom=Math.max(.05,Math.min(1.15,w/width,h/height))
+  const zoom=scale??Math.max(.05,Math.min(1.15,w/width,h/height))
   const regions=serverRegions(cards)
-  const routes=layoutRoutes(edges,cards,zoom,new Map(),regions)
+  const routes=layoutRoutes(edges,cards,zoom,notes,regions)
   const boxes=[...members.values()].map(c=>[c.x,c.y,c.x+c.w,c.y+c.h])
+  for(const note of notes.values())boxes.push(footprint(note))
   // Compare headers by server even when the regions change drawing order.
   regions.sort((a,b)=>a.server.localeCompare(b.server))
   for(const g of regions)boxes.push([g.left,g.top,g.right,g.top+30])
@@ -923,6 +923,10 @@ function straightenPorts(cards,edges,w,h,deadline){
    if(a.y<b.y+b.h+32&&b.y<a.y+a.h+32)return false
   }
   const a=flowBox(group.items)
+  for(const note of notes.values()){
+   const [l,t,r,b]=footprint(note)
+   if(moving.some(c=>c.x<r&&c.x+c.w>l&&c.y<b&&c.y+c.h>t))return false
+  }
   return groups.every(g=>{
    if(g===group)return true
    const b=flowBox(g.items)
@@ -930,35 +934,414 @@ function straightenPorts(cards,edges,w,h,deadline){
   })
  }
  let current=measure()
+ // Test each guide against the routed graph. A vertical move may include
+ // straight-linked neighbors, but must never move an unselected card.
+ function shift(batch,axis,delta,port=null){
+  if(!delta||performance.now()>=deadline)return false
+  const moving=new Set(batch)
+  if(axis==='y'&&port===null){
+   for(const item of moving)for(const {r,straight} of current){
+    if(!straight)continue
+    const a=members.get(r.a.node.id),b=members.get(r.b.node.id)
+    if(item===a)moving.add(b)
+    if(item===b)moving.add(a)
+   }
+  }
+  if(selected&&[...moving].some(c=>!selected.has(c.card.id)))return false
+  const move=d=>{for(const c of moving){c[axis]+=d;c.card[axis]=c[axis]}}
+  move(delta)
+  const touched=new Set([...moving].map(c=>c.group))
+  if([...touched].every(g=>fits(g.items.filter(c=>moving.has(c))))){
+   const next=measure()
+   if((port===null||next[port].straight)&&next.every((path,k)=>{
+    const old=current[k]
+    return (!old.straight||path.straight)&&
+     routePenalty(path.r)<=routePenalty(old.r)+1e-6&&
+     path.hits.every((count,j)=>count<=old.hits[j])&&
+     path.blocked.every((hit,j)=>!hit||old.blocked[j])
+   })){
+    current=next
+    return true
+   }
+  }
+  move(-delta)
+  return false
+ }
  const gap=i=>current[i].r.end[1]-current[i].r.start[1]
  const order=current.map((_,i)=>i).sort((i,j)=>Math.abs(gap(i))-Math.abs(gap(j)))
+ const portEnd=performance.now()+Math.max(0,deadline-performance.now())*.4
  for(const i of order){
-  if(performance.now()>=deadline)return
+  if(performance.now()>=portEnd)break
   const {r}=current[i],dy=gap(i)
   if(!dy||Math.abs(dy)>48||r.start[0]>=r.end[0])continue
   const a=members.get(r.a.node.id),b=members.get(r.b.node.id)
-  const trials=[[[a],dy],[[b],-dy]]
-  if(a.group!==b.group){
-   if(a.group.items.length>1)trials.push([a.group.items,dy])
-   if(b.group.items.length>1)trials.push([b.group.items,-dy])
+  if(shift([a],'y',dy,i)||shift([b],'y',-dy,i))continue
+  if(a.group===b.group)continue
+  if(a.group.items.length>1&&shift(a.group.items,'y',dy,i))continue
+  if(b.group.items.length>1)shift(b.group.items,'y',-dy,i)
+ }
+ // Group nearly coincident left or top edges. A fixed member supplies the
+ // guide for partial selections. Otherwise use the median to limit travel.
+ function align(batches,axis,servers){
+  const horizontal=axis==='y'
+  const tolerance=servers?96:68
+  const start=horizontal?'t':'l',end=horizontal?'b':'r'
+  const along=horizontal?'l':'t',far=horizontal?'r':'b'
+  const fixed=batch=>selected&&batch.some(c=>!selected.has(c.card.id))
+  const box=batch=>{
+   if(servers)return flowBox(batch)
+   const [c]=batch
+   return {l:c.x,r:c.x+c.w,t:c.y,b:c.y+c.h}
   }
-  for(const [moving,delta] of trials){
+  const sorted=batches.slice().sort((a,b)=>box(a)[start]-box(b)[start])
+  while(sorted.length>1&&performance.now()<deadline){
+   const group=[sorted.shift()]
+   while(sorted.length&&box(sorted[0])[start]-box(group[0])[start]<=tolerance)group.push(sorted.shift())
+   if(group.length<2)continue
+   const anchor=group.find(fixed)||group[Math.floor((group.length-1)/2)]
+   const offset=(batch,center)=>{
+    const b=box(batch)
+    return center?(b[start]+b[end])/2:b[start]
+   }
+   const travel=center=>group.reduce((s,c)=>s+Math.abs(offset(c,center)-offset(anchor,center)),0)
+   const center=horizontal&&!servers&&travel(true)<travel(false)
+   // If the median lane is blocked, use the nearest existing clear guide.
+   const targets=group.some(fixed)?[offset(anchor,center)]:[...new Set(group.map(c=>offset(c,center)))]
+   const cost=target=>group.reduce((sum,batch)=>{
+    const delta=target-offset(batch,center)
+    if(!delta)return sum
+    const dx=horizontal?0:delta,dy=horizontal?delta:0
+    const a=box(batch),gap=servers?28:32
+    const blocked=batches.some(other=>{
+     if(other===batch)return false
+     const b=box(other)
+     return a.l+dx<b.r+gap&&a.r+dx>b.l-gap&&a.t+dy<b.b+gap&&a.b+dy>b.t-gap
+    })
+    return sum+Math.abs(delta)+(blocked?1000:0)
+   },0)
+   const target=targets.map(v=>[v,cost(v)]).sort((a,b)=>a[1]-b[1])[0][0]
+   for(const batch of group){
+    if(fixed(batch))continue
+    const delta=target-offset(batch,center)
+    if(Math.abs(delta)<=tolerance)shift(batch,axis,delta)
+   }
+   const line=group.filter(c=>offset(c,center)===target).sort((a,b)=>box(a)[along]-box(b)[along])
+   if(line.length<3)continue
+   const gaps=line.slice(1).map((c,i)=>box(c)[along]-box(line[i])[far])
+   if(Math.min(...gaps)<0)continue
+   const spacing=Math.max(servers?32:48,Math.min(servers?96:120,
+    gaps.slice().sort((a,b)=>a-b)[Math.floor((gaps.length-1)/2)]))
+   for(let i=1;i<line.length;i++){
+    const batch=line[i]
+    if(fixed(batch))continue
+    const delta=box(line[i-1])[far]+spacing-box(batch)[along]
+    if(Math.abs(delta)<=tolerance)shift(batch,horizontal?'x':'y',delta)
+   }
+  }
+ }
+ for(const g of groups){
+  if(g.items.length<2)continue
+  const singles=g.items.map(c=>[c])
+  align(singles,'x',false)
+  align(singles,'y',false)
+ }
+ const regions=serverRegions(cards).map(g=>g.cards.map(c=>members.get(c.id)))
+ align(regions,'x',true)
+ align(regions,'y',true)
+}
+// Refine positions in world coordinates. Fixed cards still participate in
+// routing, server membership and scoring, but never enter a move.
+function refineSelection(cards,edges,notes,selected,zoom,deadline,search){
+ const round=search.round++
+ const phase=round%3
+ const {groups,items,links,members}=layoutModel(cards,edges)
+ const movable=items.filter(c=>!selected||selected.has(c.card.id))
+ const fixedNotes=[...notes.values()].map(footprint)
+ const origin=new Map(movable.map(c=>[c,[c.x,c.y]]))
+ const sync=()=>{for(const c of movable){c.card.x=c.x;c.card.y=c.y}}
+ function score(initial=false){
+  const key=items.map(c=>c.x+','+c.y).join('|')
+  if(!initial&&search.seen.has(key))return Infinity
+  if(!search.seen.has(key)&&search.seen.size>=1024)search.seen.delete(search.seen.values().next().value)
+  search.seen.add(key)
+  sync()
+  const regions=serverRegions(cards)
+  const owner=new Map()
+  for(const region of regions)for(const card of region.cards)owner.set(card,region)
+  if(search.together.some(([a,b])=>owner.get(a)!==owner.get(b)))return Infinity
+  // A finite cost lets the search resolve several overlaps one at a time.
+  let overlap=0
+  for(const [i,g] of regions.entries())for(let j=0;j<i;j++){
+   const p=regions[j]
+   const w=Math.min(g.right,p.right)-Math.max(g.left,p.left)
+   const h=Math.min(g.bottom,p.bottom)-Math.max(g.top,p.top)
+   if(w>0&&h>0)overlap+=1000+w*h/1000
+   else if(w>-28&&h>-28)overlap+=.8*(1+Math.min(w,h)/28)
+  }
+  const routes=layoutRoutes(edges,cards,zoom,notes,regions)
+  let hits=0,blocked=0,turns=0,length=0,bends=0,travel=0
+  for(const [i,r] of routes.entries()){
+   for(let j=0;j<i;j++)hits+=crossings(r,routes[j],zoom).length
+   for(const c of items){
+    if(c.card.n===r.a.node||c.card.n===r.b.node)continue
+    if(cutsBox(r.points,[c.x,c.y,c.x+c.w,c.y+c.h]))blocked++
+   }
+   for(const box of fixedNotes)if(cutsBox(r.points,box))blocked++
+   turns+=routePenalty(r)
+   if(r.start[1]!==r.end[1])bends++
+   for(let j=1;j<r.points.length;j++){
+    const [x,y]=r.points[j-1],[u,v]=r.points[j]
+    length+=Math.hypot(u-x,v-y)
+   }
+  }
+  for(const [c,[x,y]] of origin)travel+=Math.hypot(c.x-x,c.y-y)
+  const size=regions.reduce((s,g)=>s+g.right-g.left+g.bottom-g.top,0)
+  const bounds=flowBox(items),extent=bounds.w+bounds.h
+  return overlap+hits+blocked*blockedCost+turns+regions.length*.85+
+   (length+100*bends+size*.12+travel*.08+extent*.24)/2400
+ }
+ // Resolve stacked cards before the timed search, even for disconnected nodes.
+ if(selected&&!round){
+  const rect=c=>[c.x,c.y,c.x+c.w,c.y+c.h]
+  const occupied=fixedNotes.concat(items.filter(c=>!origin.has(c)).map(rect))
+  for(const c of movable){
+   const [l,t,r,b]=rect(c)
+   const free=(dx,dy)=>!occupied.some(([x,y,u,v])=>l+dx<u&&r+dx>x&&t+dy<v&&b+dy>y)
+   if(!free(0,0)){
+    const slots=occupied.flatMap(([x,y,u,v])=>[[x-r-32,0],[u-l+32,0],[0,y-b-32],[0,v-t+32]])
+    slots.sort(([x,y],[u,v])=>Math.abs(x)+Math.abs(y)-Math.abs(u)-Math.abs(v))
+    const [dx,dy]=slots.find(([x,y])=>free(x,y))
+    c.x+=dx;c.y+=dy
+    c.card.x=c.x;c.card.y=c.y
+   }
+   occupied.push(rect(c))
+  }
+ }
+ let best=score(true)
+ // Sample different spacings and column counts without a short repeating cycle.
+ const gap=round?72+Math.round(160*((round*.61803398875)%1)):112
+ function fits(batch,rest){
+  return batch.every(c=>!rest.some(p=>{
+   const same=c.group===p.group
+   return Math.abs(c.x-p.x)<WIDTH+(same?32:64)&&c.y<p.y+p.h+(same?32:90)&&p.y<c.y+c.h+(same?32:90)
+  })&&!fixedNotes.some(([l,t,r,b])=>c.x-PAD<r&&c.x+WIDTH+PAD>l&&c.y-TOP<b&&c.y+c.h+PAD>t))
+ }
+ // Compare complete server swaps and repack connected parts as a unit.
+ // Evaluate a simultaneous move before accepting any of its individual steps.
+ const batches=groups.map(g=>g.items.filter(c=>origin.has(c))).filter(b=>b.length)
+ function trial(parts){
+  const moved=new Set(parts.flatMap(([batch])=>batch))
+  const old=[...moved].map(c=>[c,c.x,c.y])
+  for(const [batch,dx,dy] of parts)moveFlow(batch,dx,dy)
+  const valid=parts.every(([batch])=>{
+   const set=new Set(batch)
+   return fits(batch,items.filter(c=>!set.has(c)))
+  })
+  const cost=valid?score():Infinity
+  if(cost<best)best=cost
+  else for(const [c,x,y] of old){c.x=x;c.y=y}
+  sync()
+ }
+ // Use actual connected regions, including the title strip, when freeing
+ // space. A separate island on the same host should stay where it is.
+ const regions=serverRegions(cards)
+ for(const g of regions){
+  const batch=g.cards.map(c=>members.get(c.id)).filter(c=>origin.has(c))
+  if(!batch.length)continue
+  for(const p of regions){
    if(performance.now()>=deadline)return
-   for(const c of moving){c.y+=delta;c.card.y=c.y}
-   if(fits(moving)){
-    const next=measure()
-    if(next[i].straight&&next.every((path,k)=>{
-     const old=current[k]
-     return (!old.straight||path.straight)&&
-      path.hits.every((count,j)=>count<=old.hits[j])&&
-      path.blocked.every((hit,j)=>!hit||old.blocked[j])
-    })){
-     current=next
-     break
+   if(g===p||g.left>=p.right+28||p.left>=g.right+28||g.top>=p.bottom+28||p.top>=g.bottom+28)continue
+   const offsets=[[p.left-g.right-32,0],[p.right-g.left+32,0],[0,p.top-g.bottom-32],[0,p.bottom-g.top+32]]
+   offsets.sort(([x,y],[u,v])=>Math.abs(x+y)-Math.abs(u+v))
+   const x=batch[0].x,y=batch[0].y
+   for(const [dx,dy] of offsets){
+    if(performance.now()>=deadline)return
+    trial([[batch,dx,dy]])
+    if(batch[0].x!==x||batch[0].y!==y)break
+   }
+  }
+ }
+ // Shift the lower rows together so the lower endpoint can move past
+ // the upper card without colliding with its own downstream neighbors.
+ for(const {a,b,from,to} of links){
+  if(performance.now()>=deadline)return
+  if(a.group!==b.group||a.x+WIDTH<b.x||a.y===b.y)continue
+  const lower=a.y>b.y?a:b
+  if(!origin.has(lower))continue
+  const upper=lower===b?a:b,sign=lower===b?1:-1
+  const dx=sign*(a.x+WIDTH+gap-b.x),dy=sign*(a.y+from-b.y-to)
+  const adjacent=lower.group.items.filter(c=>origin.has(c)&&c!==upper)
+  const rows=adjacent.filter(c=>c.y>=lower.y-32)
+  const flank=adjacent.filter(c=>sign*(c.x-lower.x)>=-32)
+  const x=lower.x
+  for(const batch of [rows,flank]){
+   if(batch.length<2)continue
+   for(const offset of [dy,0,Math.round(dy/2)]){
+    if(performance.now()>=deadline)return
+    trial([[batch,dx,offset]])
+    if(lower.x!==x)break
+   }
+   if(lower.x!==x)break
+  }
+ }
+ if(phase&&batches.length>1){
+  const end=performance.now()+Math.max(0,deadline-performance.now())*.45
+  const shift=round%batches.length
+  batches.push(...batches.splice(0,shift))
+  if(phase===2){
+   // Try a different number of columns and ordering, retaining internal offsets.
+   const center=flowBox(movable)
+   const columns=1+Math.floor((round*.41421356237%1)*batches.length)
+   const order=batches.map(batch=>({batch,box:flowBox(batch)}))
+   const axis=round%2?'l':'t'
+   order.sort((a,b)=>a.box[axis]-b.box[axis])
+   if(round%4<2)order.reverse()
+   const parts=[]
+   let y=0,width=0
+   for(let i=0;i<order.length;i+=columns){
+    let x=0,height=0
+    for(const {batch,box} of order.slice(i,i+columns)){
+     parts.push([batch,x-box.l,y-box.t])
+     height=Math.max(height,box.h)
+     x+=box.w+gap
+    }
+    width=Math.max(width,x-gap)
+    y+=height+64
+   }
+   for(const part of parts){
+    part[1]+=Math.round((center.l+center.r-width)/2)
+    part[2]+=Math.round((center.t+center.b-y+64)/2)
+   }
+   trial(parts)
+   const split=flowSplit(groups,links,end)
+   if(split){
+    const upper=split.up.flatMap(g=>g.items).filter(c=>origin.has(c))
+    const lower=split.down.flatMap(g=>g.items).filter(c=>origin.has(c))
+    if(upper.length&&lower.length){
+     const a=flowBox(upper),b=flowBox(lower)
+     const dx=round%2?a.r+gap-b.l:(a.l+a.r-b.l-b.r)/2
+     const dy=round%2?(a.t+a.b-b.t-b.b)/2:a.b+gap-b.t
+     trial([[upper,-Math.round(dx/2),-Math.round(dy/2)],[lower,Math.round(dx/2),Math.round(dy/2)]])
     }
    }
-   for(const c of moving){c.y-=delta;c.card.y=c.y}
   }
+  pairs:for(let i=0;i<batches.length;i++)for(let j=i+1;j<batches.length;j++){
+   if(performance.now()>=end)break pairs
+   const a=flowBox(batches[i]),b=flowBox(batches[j])
+   trial([[batches[i],b.l-a.l,b.t-a.t],[batches[j],a.l-b.l,a.t-b.t]])
+  }
+ }
+ // Unfold both endpoints together when neither card can move on its own
+ // without obstructing another input or separating the server region.
+ for(const {a,b,from,to} of links){
+  if(performance.now()>=deadline)return
+  if(a.group!==b.group||a.x+WIDTH<b.x||!origin.has(a)||!origin.has(b))continue
+  const rest=items.filter(c=>c!==a&&c!==b)
+  const ax=a.x,bx=b.x,by=b.y
+  let winner=[a.x,a.y,b.x,b.y]
+  const columns=new Set([ax,bx-WIDTH-72])
+  for(const p of rest){
+   const x=p.x+WIDTH+64
+   if(Math.abs(x-ax)<128)columns.add(x)
+  }
+  for(const x of columns)for(const [dy,offset] of [[0,to-from],[0,-48],[0,-a.h-48],[-48,0],[-48,-32]]){
+   if(performance.now()>=deadline)break
+   a.x=x;b.y=by+dy;a.y=b.y+offset;b.x=x+WIDTH+72
+   if(!fits([a,b],rest))continue
+   const cost=score()
+   if(cost<best){best=cost;winner=[a.x,a.y,b.x,b.y]}
+  }
+  ;[a.x,a.y,b.x,b.y]=winner
+  sync()
+ }
+ function improve(batch){
+  const moving=new Set(batch),rest=items.filter(c=>!moving.has(c))
+  const base=batch.map(c=>[c.x,c.y])
+  const set=(dx,dy)=>batch.forEach((c,i)=>{c.x=base[i][0]+dx;c.y=base[i][1]+dy})
+  const candidates=[[0,0]]
+  for(const {a,b,from,to} of links){
+   if(moving.has(a)===moving.has(b))continue
+   const sign=moving.has(a)?-1:1
+   const dx=sign*(a.x+WIDTH+gap-b.x),dy=sign*(a.y+from-b.y-to)
+   candidates.push([dx,dy],[0,dy],[dx,0])
+   // Open space for steep curves and shorten long vertical feeder runs.
+   if(Math.abs(dy)>120){
+    candidates.push([dx+sign*120,dy],[dx+sign*120,0],[0,Math.round(dy/2)])
+    for(const d of [-1,1])candidates.push([dx,dy+d*160],[0,dy+d*160])
+   }
+   const peer=sign===1?a:b,card=sign===1?b:a
+   for(const y of [peer.y-card.h-116,peer.y+peer.h+116]){
+    candidates.push([dx,y-card.y],[dx+sign*WIDTH,y-card.y])
+   }
+  }
+  for(const c of batch)for(const p of c.group.items){
+   if(moving.has(p))continue
+   candidates.push([p.x-c.x,p.y-c.y-c.h-48],[p.x-c.x,p.y+p.h+48-c.y])
+   for(const side of [-1,1])candidates.push([p.x+side*(WIDTH+gap)-c.x,p.y-c.y])
+  }
+  // At a desirable column, also try the nearest gap on either side of
+  // a blocking card. This can unfold a return above a crowded input stack.
+  if(batch.length===1){
+   const [c]=batch
+   for(const p of rest){
+    if(Math.abs(c.x-p.x)<WIDTH&&c.y<p.y+p.h&&p.y<c.y+c.h)
+     candidates.push([p.x-c.x-WIDTH-96,0],[p.x-c.x+WIDTH+96,0])
+   }
+   for(const [l,t,r,b] of fixedNotes)candidates.push([0,t-c.y-c.h-32],[0,b-c.y+64],[l-c.x-WIDTH-32,0],[r-c.x+32,0])
+   // Step out of the way of an unrelated connection passing behind this card.
+   for(const link of links){
+    if(link.a===c||link.b===c)continue
+    sketch(link)
+    if(cutsItem(link.points,c))candidates.push([0,link.top-c.h-24-c.y],[0,link.bottom+24-c.y])
+   }
+   for(const dx of new Set(candidates.map(p=>p[0]))){
+    for(const p of rest){
+     const same=c.group===p.group
+     if(Math.abs(c.x+dx-p.x)>=WIDTH+(same?32:64))continue
+     const gap=same?48:104
+     candidates.push([dx,p.y-c.h-gap-c.y],[dx,p.y+p.h+gap-c.y])
+    }
+   }
+  }
+  let winner=[0,0]
+  const shortlist=[]
+  const seen=new Set()
+  for(const [dx,dy] of candidates){
+   const key=dx+','+dy
+   if(seen.has(key))continue
+   seen.add(key)
+   if(performance.now()>=deadline)break
+   if(!dx&&!dy)continue
+   set(dx,dy)
+   if(!fits(batch,rest))continue
+   const rank=layoutScore(items,links,1,[Infinity],Math.hypot(dx,dy)*.08)
+   shortlist.push({dx,dy,rank:rank[0]*2400+rank[2]})
+  }
+  shortlist.sort((a,b)=>a.rank-b.rank)
+  for(const {dx,dy} of shortlist.slice(0,selected?8:4)){
+   if(performance.now()>=deadline)break
+   set(dx,dy)
+   const cost=score()
+   if(cost<best){best=cost;winner=[dx,dy]}
+  }
+  set(...winner)
+  sync()
+  return winner.some(Boolean)
+ }
+ // Start with the least constrained endpoint of each return.
+ const priority=c=>links.reduce((n,{a,b})=>n+((c===a||c===b)?(a.x+WIDTH>=b.x?1000:-1):0),0)
+ movable.sort((a,b)=>priority(b)-priority(a))
+ if(round)movable.push(...movable.splice(0,(round*Math.ceil(movable.length/5))%movable.length))
+ const singles=movable.map(c=>[c]),multi=batches.filter(b=>b.length>1)
+ const sequence=phase===1?multi.concat(singles):singles.concat(multi)
+ for(let pass=0;pass<2;pass++){
+  let changed=false
+  for(const batch of sequence){
+   if(performance.now()>=deadline)return
+
+   if(improve(batch))changed=true
+  }
+  if(!changed)break
  }
 }
 function arrangeNotes(notes,routes,regions,cards){
@@ -1051,7 +1434,16 @@ function cutsBox(points,[l,t,r,b]){
  }
  return false
 }
-function avoidBlocks(edge,boxes,lanes,routes,zoom){
+// Prefer a continuous curve to a four-corner detour, but keep a blocked
+// path or an additional crossing more expensive than either alternative.
+function routePenalty(edge){
+ const dx=edge.end[0]-edge.start[0],dy=Math.abs(edge.end[1]-edge.start[1])
+ // Longer returns with several direction changes are harder to trace.
+ const turns=edge.angular?4:edge.detour||dx<=0?2:0
+ const backtrack=dx<=0 ? .85+Math.min(1.2,(dy-dx)*turns/1200) : dy>2*dx ? .12 : 0
+ return backtrack+(edge.angular ? .6 : edge.detour ? .16 : 0)+(edge.throughRegion ? .3 : 0)
+}
+function avoidBlocks(edge,boxes,lanes,routes,zoom,soft=false){
  const spacing=Math.min(28,Math.max(8,10/zoom))
  const [left,top,right,bottom]=edge.bounds
  if(!boxes.some(box=>box[0]<right&&box[2]>left&&box[1]<bottom&&box[3]>top&&cutsBox(edge.points,box)))return
@@ -1095,7 +1487,7 @@ function avoidBlocks(edge,boxes,lanes,routes,zoom){
    const bend=(p,q,s)=>Math.min(18,Math.abs(p-q)/2,(hi-lo)/3,s)
    const f=bend(y,lane,a-x),g=bend(v,lane,u-b)
    const sy=Math.sign(lane-y),sv=Math.sign(v-lane)
-   const candidate={start:edge.start,end:edge.end}
+   const candidate={start:edge.start,end:edge.end,detour:true,angular:true}
    traceCurve(candidate,[[a-f,y],[a,y,a,y,a,y+sy*f],[a,lane-sy*f],
     [a,lane,a,lane,a+dir*f,lane],[b-dir*g,lane],[b,lane,b,lane,b,lane+sv*g],
     [b,v-sv*g],[b,v,b,v,b+g,v],[u,v]])
@@ -1107,6 +1499,17 @@ function avoidBlocks(edge,boxes,lanes,routes,zoom){
   if(best)choices.push(best)
  }
  if(!choices.length)return
+ // Ease into the same reserved lane with horizontal tangents. Retain the
+ // angular fallback if the wider curve clips a block or adds a crossing.
+ for(const {lo,hi,lane,cost} of choices.slice()){
+  const dir=u>x?1:-1
+  const a=dir>0?lo:hi,b=dir>0?hi:lo
+  if(dir>0&&(a<=x||b>=u))continue
+  const start=dir>0?(x+a)/2:a+56,end=dir>0?(u+b)/2:b-56
+  const curve={start:edge.start,end:edge.end,detour:true,marker:[(a+b)/2,lane,dir>0?0:180]}
+  traceCurve(curve,[[start,y,start,lane,a,lane],[b,lane],[end,lane,end,v,u,v]])
+  if(!boxes.some(box=>cutsBox(curve.points,box)))choices.push({candidate:curve,lo,hi,lane,cost:cost-160})
+ }
  // Compare against the current routes, including detours already accepted.
  // A crowded graph can be clearer with part of the original path hidden.
  function countHits(path,limit){
@@ -1122,6 +1525,10 @@ function avoidBlocks(edge,boxes,lanes,routes,zoom){
  }
  let limit=countHits(edge,Infinity),best
  for(const choice of choices.sort((a,b)=>a.cost-b.cost)){
+  if(soft){
+   const travel=Math.abs(choice.lane-y)+Math.abs(choice.lane-v)-Math.abs(y-v)
+   if(travel>Math.min(320,80+Math.abs(x-u)*.4))continue
+  }
   const hits=countHits(choice.candidate,limit)
   if(hits>limit)continue
   best=choice
@@ -1134,6 +1541,7 @@ function avoidBlocks(edge,boxes,lanes,routes,zoom){
  const {lo,hi,lane}=best
  if(run)Object.assign(run,{lo,hi,lane})
  else lanes.push({edge,lo,hi,lane})
+ return true
 }
 
 function layoutRoutes(edges,cards,zoom,notes,regions=serverRegions(cards)){
@@ -1198,7 +1606,17 @@ function layoutRoutes(edges,cards,zoom,notes,regions=serverRegions(cards)){
   }
   edge.marker=[(x+u)/2,mid,angle]
  }
- for(const edge of routes)avoidBlocks(edge,boxes,runs,routes,zoom)
+ // Prefer a clear margin around unrelated regions. If the corridor is too
+ // crowded, keep cards, headers and notes as the remaining obstacles.
+ const padded=regions.map(g=>[g.left-12,g.top-12,g.right+12,g.bottom+12])
+ for(const edge of routes){
+  const foreign=padded.filter((box,i)=>regions[i].server!==edge.a.node.server&&regions[i].server!==edge.b.node.server)
+  const touches=([l,t,r,b])=>l<edge.bounds[2]&&r>edge.bounds[0]&&t<edge.bounds[3]&&b>edge.bounds[1]&&cutsBox(edge.points,[l,t,r,b])
+  if(!foreign.some(touches)&&!boxes.some(touches))continue
+  if(foreign.length&&avoidBlocks(edge,boxes.concat(foreign),runs,routes,zoom,true))continue
+  avoidBlocks(edge,boxes,runs,routes,zoom)
+  edge.throughRegion=foreign.some(touches)
+ }
  return routes
 }
 function commentPreview(text){
@@ -1295,14 +1713,79 @@ async function decodeDesktop(hash){
   }
   json+=decoder.decode(value,{stream:true})
  }
- const [x,y,zoom,cards,notes,settings]=JSON.parse(json+decoder.decode())
+ const payload=JSON.parse(json+decoder.decode())
+ if(!Array.isArray(payload)||![3,6].includes(payload.length))throw Error('Invalid desktop state')
+ // Earlier sg2 links included the camera before the three desktop fields.
+ const [cards,notes,settings]=payload.slice(-3)
  const valid=rows=>Array.isArray(rows)&&rows.every(row=>Array.isArray(row)&&row.length===4&&
   Number.isSafeInteger(row[0])&&Number.isSafeInteger(row[1])&&
   typeof row[2]==='number'&&Number.isSafeInteger(row[2]*2)&&[0,1,2].includes(row[3]))
- if(![x,y,zoom].every(Number.isSafeInteger)||zoom<50||zoom>2500||!valid(cards)||!valid(notes)){
+ if(!valid(cards)||!valid(notes)){
   throw Error('Invalid desktop state')
  }
- return {x,y,z:zoom/1000,cards,notes,settings}
+ return {cards,notes,settings}
+}
+
+async function backgroundLayout(input,signal){
+ if(layoutScript&&typeof Worker!=='undefined'){
+  try{
+   return await new Promise((resolve,reject)=>{
+    const worker=new Worker(layoutScript)
+    const stop=()=>{
+     worker.terminate()
+     signal.removeEventListener('abort',abort)
+    }
+    const abort=()=>{stop();resolve(null)}
+    signal.addEventListener('abort',abort,{once:true})
+    worker.onmessage=e=>{stop();resolve(e.data)}
+    worker.onerror=e=>{stop();reject(e.error)}
+    try{worker.postMessage(input)}catch(error){stop();reject(error)}
+   })
+  }catch{
+   // Inline scripts and restrictive hosting policies can prevent worker startup.
+  }
+ }
+ return computeLayout(input,signal)
+}
+async function computeLayout({cards,edges,notes,w,h,ids,zoom,budget,previous},signal){
+ if(signal)await new Promise(resolve=>requestAnimationFrame(()=>setTimeout(resolve,0)))
+ if(signal?.aborted)return null
+ const start=performance.now(),deadline=start+budget
+ const search=previous||{round:0,seen:new Set()}
+ const bounds=()=>flowBox([...cards.values()].map(c=>({x:c.x,y:c.y,w:WIDTH,h:c.elem.offsetHeight})))
+ const position=()=>[...cards.values()].map(c=>c.x+','+c.y).join('|')
+ const initial=position()
+ if(!previous&&(!ids||ids.size===cards.size&&!notes.size)){
+  const before=ids?bounds():null
+  arrangeCards(cards,edges,w/h,start+330)
+  polishLayout(cards,edges,w,h,start+460)
+  if(before){
+   const after=bounds()
+   for(const c of cards.values()){
+    c.x+=Math.round((before.l+before.r-after.l-after.r)/2)
+    c.y+=Math.round((before.t+before.b-after.t-after.b)/2)
+   }
+  }
+ }
+ const fixed=ids?notes:new Map()
+ const end=deadline-Math.min(310,budget*.24)
+ let idle=0
+ while(idle<3&&performance.now()<end){
+  const before=position(),box=bounds()
+  const scale=ids?zoom:Math.max(.05,Math.min(1.15,w/box.w,h/box.h))
+  search.together=serverRegions(cards).flatMap(g=>g.cards.slice(1).map(c=>[g.cards[0],c]))
+  refineSelection(cards,edges,fixed,ids,scale,Math.min(end,performance.now()+180),search)
+  idle=before===position()?idle+1:0
+ }
+ straightenPorts(cards,edges,w,h,deadline,ids,fixed,ids?zoom:null)
+ const changed=!previous||initial!==position()
+ if(!ids&&notes.size&&changed){
+  const regions=serverRegions(cards)
+  arrangeNotes(notes,layoutRoutes(edges,cards,1,new Map(),regions),regions,cards)
+ }
+ return {changed,search:{round:search.round,seen:search.seen},
+  cards:[...cards].map(([id,c])=>[id,c.x,c.y]),
+  notes:[...notes.values()].map(c=>[c.index,c.x,c.y])}
 }
 
 class ServiceGraph {
@@ -1364,12 +1847,12 @@ class ServiceGraph {
   this.empty=el(this.stage,'div','sg-empty','Search for a service to add it to the desktop')
   const bottom=el(this.stage,'div','sg-bottom')
   const zoom=el(bottom,'div','sg-tools sg-zoom')
-  button(zoom,'minus','Zoom out',()=>this.zoom(.82))
+  const minus=button(zoom,'minus','Zoom out',()=>this.zoom(.82))
   this.percent=el(zoom,'button','sg-btn')
   this.percent.type='button'
   this.percent.title='Fit all'
   this.percent.onclick=()=>this.fit()
-  button(zoom,'plus','Zoom in',()=>this.zoom(1/.82))
+  const plus=button(zoom,'plus','Zoom in',()=>this.zoom(1/.82))
   const tools=el(bottom,'div','sg-tools sg-area')
   this.areaButton=button(tools,'fit','Select area',()=>this.setAreaMode(!this.areaMode))
   this.setAreaMode(false)
@@ -1378,10 +1861,42 @@ class ServiceGraph {
    el(legend,'span','',labels[k]).style.setProperty('--c',colors[k])
   }
   this.layoutButton=button(tools,'layout','Auto layout',()=>this.autoLayout())
-  button(tools,'all','Select all',()=>this.select(this.items().keys()))
+  this.clock=el(this.layoutButton,'span','sg-layout-clock')
+  this.clock.hidden=true
+  el(this.clock,'span','sg-hour-hand')
+  this.clock.setAttribute('aria-hidden','true')
+  const all=button(tools,'all','Select all',()=>this.select(this.items().keys()))
   this.trash=button(tools,'trash','Remove selection',()=>this.remove(this.selected))
+  this.toolKeys=new Map()
+  const mac=/Mac|iPhone|iPad|iPod/.test(navigator.userAgentData?.platform||navigator.platform)
+  const mod=mac?'⌘':'Ctrl'
+  const bind=(control,keys,shortcut,...codes)=>{
+   const title=control.title||'Search'
+   control.removeAttribute('title')
+   if(!control.hasAttribute('aria-label'))control.setAttribute('aria-label',title)
+   control.setAttribute('aria-keyshortcuts',shortcut)
+   for(const code of codes)this.toolKeys.set(code,control)
+   const show=()=>{if(control!==this.layoutButton||!this.layoutJob)this.describeTool(control,title,keys)}
+   const hide=()=>{if(this.tipOwner===control)this.hideTip()}
+   control.addEventListener('pointerenter',e=>{if(e.pointerType!=='touch')show()})
+   control.addEventListener('pointerleave',hide)
+   control.addEventListener('focus',()=>{if(control.matches(':focus-visible'))show()})
+   control.addEventListener('blur',hide)
+   control.addEventListener('click',hide)
+  }
+  bind(this.input,['/'],'/')
+  bind(this.areaButton,['A'],'A','KeyA')
+  bind(this.layoutButton,['L'],'L','KeyL')
+  bind(this.percent,['F'],'F','KeyF')
+  bind(plus,['+'],'Plus','Equal','NumpadAdd')
+  bind(minus,['−'],'-','Minus','NumpadSubtract')
+  bind(this.toggle,['T'],'T','KeyT')
+  bind(save,[mod,'S'],'Control+S Meta+S','Mod+KeyS')
+  bind(all,[mod,'A'],'Control+A Meta+A','Mod+KeyA')
+  bind(this.trash,[mac?'⌫':'Delete'],'Delete Backspace','Delete','Backspace')
   this.buildCatalog()
   this.tip=el(root,'div','sg-tip')
+  this.tip.id='sg-tip-'+this.graphId
   this.tip.setAttribute('role','tooltip')
   this.hideTip()
   this.events()
@@ -1555,7 +2070,40 @@ class ServiceGraph {
  }
  hideTip(){
   clearTimeout(this.tipTimer)
+  this.tipOwner?.removeAttribute('aria-describedby')
+  this.tipOwner=null
   this.tip.hidden=true
+  this.tip.classList.remove('sg-tool-tip')
+ }
+ describeTool(control,title,keys){
+  this.hideTip()
+  this.tipOwner=control
+  this.tipTimer=setTimeout(()=>{
+   if(!control.isConnected||control===this.input&&!this.catalog.hidden)return
+   const tip=this.tip
+   tip.replaceChildren()
+   tip.classList.add('sg-tool-tip')
+   const header=el(tip,'div','sg-tip-heading')
+   el(header,'strong','',title)
+   const shortcut=el(header,'span','sg-tip-keys')
+   for(const key of keys)el(shortcut,'kbd','',key)
+   control.setAttribute('aria-describedby',tip.id)
+   this.positionTip(control,true)
+  },200)
+ }
+ positionTip(control,center=false){
+  const tip=this.tip,r=control.getBoundingClientRect(),root=this.root.getBoundingClientRect()
+  const left=Math.max(0,root.left)+6,right=Math.min(innerWidth,root.right)-6
+  const top=Math.max(0,root.top)+6,bottom=Math.min(innerHeight,root.bottom)-6
+  if(right<=left||bottom<=top)return
+  tip.style.maxWidth=Math.min(360,right-left)+'px'
+  tip.style.maxHeight=(bottom-top)+'px'
+  tip.hidden=false
+  const x=center?(r.left+r.right-tip.offsetWidth)/2:r.left
+  const below=r.bottom+8,above=r.top-8-tip.offsetHeight
+  const y=below+tip.offsetHeight<=bottom||bottom-r.bottom>=r.top-top?below:above
+  tip.style.left=Math.max(left,Math.min(x,right-tip.offsetWidth))-root.left+'px'
+  tip.style.top=Math.max(top,Math.min(y,bottom-tip.offsetHeight))-root.top+'px'
  }
  describe(p,b){
   this.hideTip()
@@ -1569,12 +2117,7 @@ class ServiceGraph {
    if(p.masks.length)el(tip,'div','',(['folder','sftp'].includes(p.kind)?'Masks: ':'Data: ')+p.masks.join(', '))
    if(p.issue)el(tip,'div','sg-warn',p.issue)
    for(const q of p.peers)el(tip,'div','','• '+q.node.name+' / '+(q.name||q.address))
-   tip.hidden=false
-   const r=b.getBoundingClientRect(),root=this.root.getBoundingClientRect()
-   const clamp=(v,max)=>Math.max(6,Math.min(v,max-6))
-   tip.style.left=clamp(r.left-root.left,root.width-tip.offsetWidth)+'px'
-   const below=r.bottom-root.top+7
-   tip.style.top=clamp(below+tip.offsetHeight<root.height?below:r.top-root.top-tip.offsetHeight-7,root.height-tip.offsetHeight)+'px'
+   this.positionTip(b)
   },200)
  }
  add(id,x,y,mode){
@@ -1891,10 +2434,15 @@ class ServiceGraph {
    }
   }
  }
+ updateLayoutButton(){
+  const notesOnly=this.selected.size>0&&![...this.selected].some(id=>this.cards.has(id))
+  this.layoutButton.disabled=!this.cards.size||notesOnly
+ }
  select(ids){
   this.selected=new Set(ids)
   for(const [id,c] of this.items())c.elem.classList.toggle('chosen',this.selected.has(id))
   this.trash.disabled=!this.selected.size
+  this.updateLayoutButton()
  }
  remove(ids){
   this.stopPan()
@@ -1976,22 +2524,91 @@ class ServiceGraph {
   }
   while(this.regions.childElementCount>regions.length)this.regions.lastElementChild.remove()
  }
- autoLayout(){
-  if(!this.cards.size)return
-  const deadline=performance.now()+450
+ layoutState(){
+  return [this.stage.clientWidth,this.stage.clientHeight,...this.selected,
+   ...[...this.items().values()].flatMap(c=>[c,c.x,c.y,c.mode,c.elem.offsetHeight])]
+ }
+ layoutInput(ids,budget){
+  // Snapshot geometry once. Ports on collapsed cards do not have DOM elements.
+  const cards=new Map(),edges=[],notes=new Map()
+  const noteOrder=new Map([...this.notes.keys()].map((pair,i)=>[pair,i]))
+  for(const [id,c] of this.cards){
+   cards.set(id,{id,n:{id,server:c.n.server},x:c.x,y:c.y,mode:c.mode,elem:{offsetHeight:c.elem.offsetHeight}})
+  }
+  for(const pair of this.edges){
+   if(!pair.every(p=>cards.has(p.node.id)))continue
+   const edge=pair.map(p=>{
+    const card=cards.get(p.node.id)
+    const elem=card.mode?{offsetTop:p.elem.offsetTop,offsetHeight:p.elem.offsetHeight}:null
+    return {node:card.n,right:p.right,elem}
+   })
+   edges.push(edge)
+   const note=this.notes.get(pair)
+   if(note)notes.set(edge,{index:noteOrder.get(pair),x:note.x,y:note.y,elem:{offsetHeight:note.elem.offsetHeight}})
+  }
+  const w=Math.max(160,this.stage.clientWidth-64),h=Math.max(160,this.stage.clientHeight-132)
+  return {cards,edges,notes,w,h,ids,budget,zoom:this.z,previous:this.layoutSearch}
+ }
+ cancelLayout(){
+  this.layoutPresses=0
+  this.layoutQueue=0
+  this.layoutJob?.abort()
+ }
+ async autoLayout(){
+  if(!this.cards.size||this.layoutButton.disabled)return
+  if(this.layoutJob&&!this.layoutJob.signal.aborted){
+   this.layoutQueue++
+   return this.layoutDone
+  }
   this.stopPan()
   this.hideTip()
   this.setAreaMode(false)
-  const w=Math.max(160,this.stage.clientWidth-64),h=Math.max(160,this.stage.clientHeight-132)
-  arrangeCards(this.cards,this.edges,w/h,deadline)
-  polishLayout(this.cards,this.edges,w,h,deadline+180)
-  straightenPorts(this.cards,this.edges,w,h,Math.min(deadline+280,performance.now()+100))
-  if(this.notes.size){
-   const regions=serverRegions(this.cards)
-   const routes=layoutRoutes(this.edges,this.cards,1,new Map(),regions)
-   arrangeNotes(this.notes,routes,regions,this.cards)
+  const controller=this.layoutJob=new AbortController()
+  this.layoutQueue=1
+  this.layoutButton.setAttribute('aria-busy','true')
+  this.clock.hidden=false
+  this.layoutDone=this.runLayouts(controller.signal)
+  try{
+   await this.layoutDone
+  }finally{
+   if(this.layoutJob===controller){
+    this.layoutJob=null
+    this.layoutButton.removeAttribute('aria-busy')
+    this.clock.hidden=true
+   }
   }
-  this.fit()
+ }
+ async runLayouts(signal){
+  const same=(a,b)=>a&&a.length===b.length&&a.every((v,i)=>v===b[i])
+  while(this.layoutQueue>0&&!signal.aborted){
+   this.layoutQueue--
+   const before=this.layoutState()
+   if(!same(this.layoutSnapshot,before)){
+    this.layoutPresses=0
+    this.layoutSearch=null
+   }
+   const ids=this.selected.size?new Set([...this.cards.keys()].filter(id=>this.selected.has(id))):null
+   if(ids&&!ids.size)return
+   const budget=++this.layoutPresses>=3?2000:850
+   const result=await backgroundLayout(this.layoutInput(ids,budget),signal)
+   if(!result||signal.aborted||!same(before,this.layoutState()))return
+   this.layoutSearch=result.search
+   if(result.changed){
+    for(const [id,x,y] of result.cards){
+     const c=this.cards.get(id)
+     c.x=x;c.y=y
+    }
+    if(ids)this.draw()
+    else{
+     const notes=[...this.notes.values()]
+     for(const [i,x,y] of result.notes){
+      notes[i].x=x;notes[i].y=y
+     }
+     this.fit()
+    }
+   }
+   this.layoutSnapshot=this.layoutState()
+  }
  }
  fit(cards=[...this.items().values()]){
   this.stopPan()
@@ -2021,7 +2638,7 @@ class ServiceGraph {
    c.elem.style.top=c.y+'px'
   }
   this.renderRegions()
-  this.layoutButton.disabled=!this.cards.size
+  this.updateLayoutButton()
   this.paintCamera()
   this.counter.textContent=this.cards.size+' / '+this.nodes.size
   this.empty.hidden=!!this.cards.size
@@ -2040,8 +2657,7 @@ class ServiceGraph {
   const rows=(items,index)=>[...items].map(([key,c])=>[
    index.forward.get(key),Math.round(c.x),Math.round(c.y*2)/2,c.mode
   ])
-  const state=[Math.round(this.x),Math.round(this.y),Math.round(this.z*1000),
-   rows(this.cards,this.nodeLinks),rows(this.notes,this.noteLinks),this.catalogSettings()]
+  const state=[rows(this.cards,this.nodeLinks),rows(this.notes,this.noteLinks),this.catalogSettings()]
   const panel=this.savePanel=el(this.header,'div','sg-save-panel')
   panel.setAttribute('role','dialog')
   panel.setAttribute('aria-label','Save desktop')
@@ -2085,6 +2701,8 @@ class ServiceGraph {
   this.saveButton.setAttribute('aria-expanded','false')
  }
  async restore(initial){
+  this.cancelLayout()
+  this.layoutSearch=null
   const request=this.restoreRequest={}
   this.closeSave()
   this.stopPan()
@@ -2111,12 +2729,8 @@ class ServiceGraph {
   }
   this.restoreCatalog(state?.settings)
   this.select([])
-  if(state){
-   this.x=state.x
-   this.y=state.y
-   this.z=state.z
-   this.draw()
-  }else this.fit()
+  this.layoutSnapshot=null
+  this.fit()
  }
  setAreaMode(active){
   this.areaMode=active
@@ -2127,12 +2741,42 @@ class ServiceGraph {
  events(){
   const stage=this.stage
   stage.tabIndex=0
+  this.interrupt=e=>{
+   if(e.target instanceof Element&&this.layoutButton.contains(e.target)&&
+      (e.type==='pointerdown'||e.type==='click'||e.key==='Enter'||e.key===' '))return
+   if(e.type==='keydown'&&e.code==='KeyL'&&!e.altKey&&!e.shiftKey&&!e.ctrlKey&&!e.metaKey&&
+      !e.target.closest('input,textarea,select,.sg-save-panel,.sg-catalog'))return
+   this.cancelLayout()
+  }
+  for(const type of ['pointerdown','click','wheel','keydown','input'])this.root.addEventListener(type,this.interrupt,true)
+  window.addEventListener('resize',this.interrupt)
   this.shortcut=e=>{
-   if(e.key!=='/'||e.defaultPrevented||e.metaKey||e.ctrlKey||e.altKey||
-      e.target.isContentEditable||e.target.closest('input,textarea,select,.sg-save-panel'))return
+   if(e.target===document.body)this.interrupt(e)
+   if(this.tipOwner)this.hideTip()
+   if(e.defaultPrevented||e.isComposing||e.altKey||e.target.isContentEditable||
+      e.target.closest('input,textarea,select,.sg-save-panel,.sg-catalog'))return
    if(!this.root.contains(e.target)&&e.target!==document.body)return
+   const mod=e.metaKey||e.ctrlKey
+   if(e.key==='Escape'&&e.target===document.body){
+    this.closeSave()
+    this.dismiss()
+    if(this.areaMode)this.setAreaMode(false)
+    else this.select([])
+    return
+   }
+   if(!mod&&(e.key==='/'||e.code==='Slash')){
+    e.preventDefault()
+    this.input.focus()
+    return
+   }
+   if(e.shiftKey&&e.key!=='+')return
+   const code=e.key==='+'?'Equal':e.key==='-'?'Minus':e.code
+   const control=this.toolKeys.get((mod?'Mod+':'')+code)
+   if(!control)return
    e.preventDefault()
-   this.input.focus()
+   if(e.repeat&&!['Equal','Minus','NumpadAdd','NumpadSubtract'].includes(code))return
+   if(e.target===document.body)stage.focus({preventScroll:true})
+   control.click()
   }
   this.outside=e=>{
    if(this.savePanel&&!this.savePanel.contains(e.target)&&!this.saveButton.contains(e.target))this.closeSave()
@@ -2166,8 +2810,6 @@ class ServiceGraph {
     }
    }
    if(e.target.closest('input,select,.sg-catalog'))return
-   if((e.ctrlKey||e.metaKey)&&e.key.toLowerCase()==='a'){e.preventDefault();this.select(this.items().keys())}
-   if(e.key==='Delete'||e.key==='Backspace'){e.preventDefault();this.remove(this.selected)}
    if(e.key==='Escape')this.select([])
   }
   stage.onpointerdown=e=>{
@@ -2241,10 +2883,13 @@ class ServiceGraph {
   this.layer=1
  }
  destroy(){
+  this.cancelLayout()
   this.restoreRequest=null
   this.closeSave()
   this.stopPan()
   this.hideTip()
+  for(const type of ['pointerdown','click','wheel','keydown','input'])this.root.removeEventListener(type,this.interrupt,true)
+  window.removeEventListener('resize',this.interrupt)
   window.removeEventListener('hashchange',this.hashChange)
   document.removeEventListener('keydown',this.shortcut)
   document.removeEventListener('pointerdown',this.outside,true)
@@ -2254,5 +2899,9 @@ class ServiceGraph {
   this.root.classList.remove('sg')
  }
 }
-window.ServiceGraph=ServiceGraph
+// A classic worker loads the same local script and runs only the geometry code.
+const layoutScript=typeof document==='undefined'?null:document.currentScript?.src
+if(typeof window==='undefined'){
+ self.onmessage=async event=>self.postMessage(await computeLayout(event.data))
+}else window.ServiceGraph=ServiceGraph
 })()

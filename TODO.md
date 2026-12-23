@@ -119,7 +119,7 @@
 - [x] Remove individual card close buttons. Move selection removal to a persistent trash button beside Select area. Disable it when nothing is selected. Remove redundant floating removal controls. Keep keyboard selection and deletion.
 - [x] Show only comment text in expanded notes. Remove extra fields such as source from the display. Scale open notes with the graph and let them behave like cards. Support mixed group dragging and selection. Collapse removed notes to icons.
 - [x] Remove Fit and make the zoom percentage fit the entire desktop instead of resetting to 100%.
-- [x] Replace Clear in the header with Save. Only update the URL on explicit save. Open a small dialog containing the current desktop link and a Copy link action. Restore saved cards, positions, states, camera and comment layout. Include catalog filters, grouping and sort order. Keep theme in a cookie.
+- [x] Replace Clear in the header with Save. Only update the URL on explicit save. Open a small dialog containing the current desktop link and a Copy link action. Restore saved cards, positions, states and comment layout. Include catalog filters, grouping and sort order. Keep theme in a cookie.
 
 ## Link sharing and comment controls
 
@@ -130,7 +130,7 @@
 ## Compact links
 
 - [x] When compacting desktop links, support only the new link format. Remove legacy key handling. Keep the current JSON Lines inventory format without compatibility code for earlier file formats.
-- [x] Use stable node and connection references, whole coordinates, zoom in thousandths, native deflate compression and Base64URL.
+- [x] Use stable node and connection references, rounded coordinates, native deflate compression and Base64URL.
 
 ## Server regions and automatic layout
 
@@ -179,5 +179,34 @@
 - [x] Allow individual cards to move diagonally within a server region, expanding the region if useful. In exchange-01, evaluate shifting the upper-right File Storage card up and right to separate its connections from the cards below.
 
 - [x] Straighten nearly horizontal connections after flow placement. Preserve exact connector heights across Save and reload.
+
+## Partial and repeated layout
+
+- [x] Move only selected cards while preserving fixed obstacles, selection and camera.
+- [x] Continue optimization on repeated clicks with different spacing and search order.
+- [x] Favor smooth paths and keep angular detours available.
+- [x] Check the 22-card example, overlapping selections, open notes and larger desktops across ten rounds.
+
+## Iterative layout and shortcuts
+
+- [x] Run multiple passes and stop early after three unchanged passes.
+- [x] Continue with a persistent round counter and bounded candidate history.
+- [x] Swap server groups and evaluate larger changes to flow orientation and ordering.
+- [x] Vary spacing, preserve server groups and align ports during partial and repeated layout.
+- [x] Reposition notes after full layout improvements and draw only the final arrangement.
+- [x] Exclude pan and zoom from saved links and fit the desktop on restore.
+- [x] Add tool shortcuts and display them on hover.
+
+- [x] Show compact tooltips with only the tool name and platform-specific shortcut keycaps separated by 20 px.
+
+- [x] Separate overlapping server regions during layout and shift lower cards together to shorten long return paths.
+- [x] Try routes with clearance around unrelated server regions before falling back to card and header avoidance.
+
+## Alignment and layout feedback
+
+- [x] Align server and card rows and columns, preserve straight connections and even out neighboring gaps.
+- [x] Try moving adjacent cards together, shorten long feeder runs, open steep connections and clear blocked paths.
+- [x] Increase the search budget from 850 ms to 2 seconds starting with the third consecutive request.
+- [x] Show an animated clock above the button without dimming the canvas. Queue repeat requests and cancel stale work.
 
 ## Discussion
