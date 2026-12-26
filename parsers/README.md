@@ -65,12 +65,20 @@ Public locations produce dual listeners. Proxy targets, root and alias directori
 - A proxy_pass without a URI keeps the known request path. An explicit URI replaces that prefix. The report also extracts FastCGI, gRPC, uWSGI, SCGI and Memcached destinations. Unix sockets are local to the physical server.
 - Internal routing covers try_files, auth_request, mirror, error_page, index and rewrite. Return redirects are represented by possible destination URLs. An external redirect is a client-side navigation represented as a graph route.
 - The parser expands named and braced references, set assignments, map and geo tables, known request fields and available captures. Unknown map or geo keys can produce several possible destinations. The response variable $upstream_addr is approximated by the configured peers for error_page redirects.
-- Static equality, inequality and regular expression conditions can select a branch. If a condition depends on request data, the report may contain both branches. Unknown destination variables remain visible and produce a warning on standard error.
+- Static equality, inequality and regular expression conditions can select a branch. If a condition depends on request data, the report may contain both branches. For an unresolved variable in a destination path, keep the complete directory prefix and put the expression in the connector comment. Omit clients with an unknown host, port or no usable prefix. Both cases produce a warning on standard error. After mount translation the comment includes the local path and any unresolved expressions.
 - The optional nginx field on a listener carries virtual host and location selection rules. The graph applies these before following proxy records. Default servers require a known destination server. No DNS aliases are created.
+
+### Redirects and errors
+
+The parser tracks the location, current URI and whether another error page is allowed. It honors inherited and local `recursive_error_pages` settings. The default is off. Static error pages use the target file under the effective root or alias.
+
+When the final URI in `try_files` returns to a location on the active branch, the parser assumes the file exists and stops following that branch. It derives the file path from the target root or alias when available. This assumption does not apply to named destinations such as `@backend`.
+
+A repeated redirect state or more than ten redirects on one branch aborts the report with status 1 and empty standard output. Standard error identifies the reason and lists the transition directives, configuration files and line numbers. Missing destinations produce warnings.
 
 ### Limits
 
-This is a static inventory. It cannot observe request bodies, live DNS, file existence, upstream responses or arbitrary URI suffixes. A prefix serves as a sample URI. Regex locations without a concrete URI cannot supply arbitrary captures. Python and JavaScript regular expressions support a subset of nginx PCRE syntax. Nested rewrite and location rules can differ from live nginx execution. The parser stops at redirect cycles or ten hops and rejects expressions with more than 1024 distinct expansions. Use trusted configurations and reports. Review addresses and source paths for sensitive data before sharing.
+This is a static inventory. It cannot observe request bodies, live DNS, file existence, upstream responses or arbitrary URI suffixes. A prefix serves as a sample URI. Regex locations without a concrete URI cannot supply arbitrary captures. Python and JavaScript regular expressions support a subset of nginx PCRE syntax. Nested rewrite and location rules can differ from live nginx execution. The parser rejects expressions with more than 1024 distinct expansions. Use trusted configurations and reports. Review addresses and source paths for sensitive data before sharing.
 
 Run the synthetic checks from the repository root.
 

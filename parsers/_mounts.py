@@ -124,7 +124,8 @@ def apply_mounts(rows, file):
                 name = f"{label} #{index}"
             reserved.add(name)
             renamed[row["name"]] = name
-            row.update(name=name, address=remote, comment=row["address"])
+            comment = "\n".join(filter(None, (row["address"], row.get("comment"))))
+            row.update(name=name, address=remote, comment=comment)
         for row in records:
             if row["record"] == "proxy":
                 for key in ("from", "to"):

@@ -475,10 +475,15 @@ def inherited(block, parents, name):
     return []
 
 
-def destinations(loc, level, parents, env, pools, uri, stream="", visited=()):
-    if loc in visited or len(visited) >= 10:
-        print(f"{loc.directive.where}: internal redirect cycle or limit", file=sys.stderr)
-        return
+def destinations(loc, level, parents, env, pools, uri, stream="", visited=(),
+                 errors_blocked=False, via=None):
+    state = (loc, uri, errors_blocked)
+    repeated = any(previous == state for previous, _ in visited)
+    if repeated or len(visited) > 10:
+        reason = "cycle" if repeated else "depth limit"
+        chain = " -> ".join(f"{node.uri} ({rule.name} at {rule.where})"
+                            for (node, _, _), rule in (*visited, (state, via or loc.directive)))
+        raise ValueError(f"internal redirect {reason}: {chain}")
     env = dict(env, uri=uri)
     block = loc.directive.children
     if loc.directory:
@@ -495,6 +500,8 @@ def destinations(loc, level, parents, env, pools, uri, stream="", visited=()):
     for ancestor in reversed(ancestors):
         list(evaluate([d for d in ancestor if d.name == "set"], env))
     parents = ancestors + parents
+    setting = inherited(block, parents, "recursive_error_pages")
+    recursive_errors = bool(setting and setting[0].argument() == "on")
     extra = []
     if not stream:
         for name in ("error_page", "auth_request", "mirror", "index", "try_files"):
@@ -507,6 +514,8 @@ def destinations(loc, level, parents, env, pools, uri, stream="", visited=()):
     if not any(d.name == "return" for d in items):
         items.extend(evaluate(block, env))
     items.extend((d, env) for d in extra)
+    if errors_blocked:
+        items = [(d, scope) for d, scope in items if d.name != "error_page"]
     # The response may come from any active upstream member. Its actual IP
     # is unavailable without a request, so retain the configured addresses.
     upstreams = {}
@@ -520,7 +529,9 @@ def destinations(loc, level, parents, env, pools, uri, stream="", visited=()):
                 for endpoint, _ in endpoints(d, value, pools, uri, stream):
                     peer = endpoint.split("://", 1)[1].split("/", 1)[0] if "://" in endpoint else endpoint
                     upstreams[peer] = None
-    if loc.directory and (not any(d.name in PASSES for d, _ in items)
+    # A static error page already has a concrete file destination.
+    static_error = via and via.name == "error_page" and not loc.uri.startswith("@")
+    if loc.directory and not static_error and (not any(d.name in PASSES for d, _ in items)
                           or first(block, "try_files") or loc.directory in block):
         for base in expand(loc.directory.argument(), env):
             yield base, loc.directory.source
@@ -581,17 +592,38 @@ def destinations(loc, level, parents, env, pools, uri, stream="", visited=()):
                     else:
                         print(f"{d.where}: unresolved {d.name} redirect", file=sys.stderr)
                     continue
-                if target.startswith("/") and dest.directory and not any(
-                        item.name in PASSES for item in dest.directive.children):
+                file_fallback = (d.name == "try_files" and target.startswith("/") and
+                                 (dest is loc or any(s[0] is dest for s, _ in visited)))
+                if target.startswith("/") and dest.directory and (file_fallback or not any(
+                        item.name in PASSES for item in dest.directive.children)):
                     for path in expand(file_path(dest, target), scope):
                         yield path, d.source
-                if dest is loc and d.name == "index":
+                if file_fallback or (dest is loc and d.name == "index"):
                     continue
                 next_uri = uri if target.startswith("@") else target
                 yield from destinations(dest, level, parents[-2:], scope, pools, next_uri,
-                                        visited=visited + (loc,))
+                                        visited=visited + ((state, via or loc.directive),),
+                                        errors_blocked=errors_blocked or (
+                                            d.name == "error_page" and not recursive_errors),
+                                        via=d)
         if d.name == "rewrite" and ("last" in d.args[2:] or d.argument(1).startswith(("http://", "https://"))):
             break
+
+
+def known_destination(address):
+    """Retain only complete path components before an unknown variable."""
+    variable = VARIABLE.search(address)
+    if not variable:
+        return address
+    prefix = address[:variable.start()]
+    if prefix.startswith("/") and not prefix.startswith("//"):
+        return posixpath.dirname(prefix)
+    if "://" in prefix:
+        scheme, rest = prefix.split("://", 1)
+        host, slash, path = rest.partition("/")
+        if host and slash:
+            return scheme + "://" + host + posixpath.dirname("/" + path)
+    return ""
 
 
 def unique_name(label, used):
@@ -607,6 +639,7 @@ def unique_name(label, used):
 def site_report(server, node_name, http, site, binding, stream, pools):
     rows = []
     client_sources = {}
+    expressions = {}
     routes = []
     names = set()
 
@@ -623,8 +656,11 @@ def site_report(server, node_name, http, site, binding, stream, pools):
     level = locations(site.children, base)
     if stream or not level:
         level = [Location(site, "" if stream else "/", "", False, None if stream else base)]
-    elif any(d.name in ("return", "rewrite", "try_files") for d in site.children) and not lookup(level, "/"):
-        level.append(Location(site, "/", "", False, base))
+    elif not lookup(level, "/"):
+        server_routes = any(d.name in ("return", "rewrite", "try_files") for d in site.children)
+        only_internal = all(loc.internal for loc in level)
+        if server_routes or (only_internal and inherited(site.children, [http], "error_page")):
+            level.append(Location(site, "/", "", False, base))
     schemes = Counter(meta["scheme"] for meta in binding.origins.values())
     tables = {d.argument(-1).lstrip("$"): d for d in http if d.name in ("map", "geo")}
     for order, loc in enumerate(walk(level)):
@@ -655,8 +691,13 @@ def site_report(server, node_name, http, site, binding, stream, pools):
             targets = {}
             for address, source in destinations(loc, level, [site.children, http], env, pools, uri,
                                                 scheme if stream else ""):
-                if VARIABLE.search(address):
-                    print(f"{loc.directive.where}: unresolved variable in destination", file=sys.stderr)
+                concrete = known_destination(address)
+                if concrete != address:
+                    action = "using known prefix" if concrete else "skipping client"
+                    print(f"{loc.directive.where}: unresolved variable in destination, {action}", file=sys.stderr)
+                    if concrete:
+                        expressions.setdefault(concrete, {})[address] = None
+                    address = concrete
                 if address:
                     targets.setdefault(address, source)
             for address, source in targets.items():
@@ -673,7 +714,8 @@ def site_report(server, node_name, http, site, binding, stream, pools):
             label = address
         if label in names:
             label = "→ " + label
-        clients[address] = connector(label, "client", address, client_sources[address])
+        fields = {"comment": "\n".join(expressions[address])} if address in expressions else {}
+        clients[address] = connector(label, "client", address, client_sources[address], **fields)
     for entrance, address, source in routes:
         add("proxy", source, **{"from": entrance, "to": clients[address]})
     return rows
