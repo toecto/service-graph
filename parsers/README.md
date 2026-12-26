@@ -1,14 +1,14 @@
 # Report parsers
 
-Every parser reads its inputs without modifying them. Write only UTF-8 [JSON Lines](../SERVICES_FORMAT.md) to standard output. Send help, warnings and errors to standard error. Never create output files, temporary files or caches in a parser. Never redirect output onto an input file.
+Write all parsers in Python using only the standard library. Every parser reads its inputs without modifying them. Write only UTF-8 [JSON Lines](../SERVICES_FORMAT.md) to standard output. Send help, warnings and errors to standard error. Never create output files, temporary files or caches in a parser. Never redirect output onto an input file.
 
 ## nginx
 
-Use Node.js 24 or later. No packages, network access or nginx installation are required.
+Use Python 3.9 or later. No packages, network access or nginx installation are required.
 
 ```sh
-node parsers/nginx.js --server edge.example
-node parsers/nginx.js --root ./sample --config nginx.conf --server edge.example --name Gateway
+python3 parsers/nginx.py --server edge.example
+python3 parsers/nginx.py --root ./sample --config nginx.conf --server edge.example --name Gateway
 ```
 
 | Option | Default | Purpose |
@@ -24,10 +24,10 @@ The parser accepts HTTP configurations and standalone HTTP server blocks. It gro
 
 Public locations produce dual listeners. Proxy targets, root and alias directories and try_files candidates produce dual clients. Identical destinations share one client. Proxy records connect each entrance to its possible destinations. Named locations and locations marked internal never produce public listeners. A final try_files URI or named location is followed within its virtual server. A status code ends the search. A bare ./ check without a configured directory adds no destination.
 
-This is a static report. It does not test file existence, evaluate request variables, expand upstream pools or simulate rewrites. Expressions use JavaScript regular expressions for static URI lookup. The graph still uses prefix matching for listener addresses. Unresolved redirects and cycles produce warnings. URL credentials and query strings are stripped from proxy_pass targets. Review output for sensitive paths before sharing.
+This is a static report. It does not test file existence, evaluate request variables, expand upstream pools or simulate rewrites. Expressions use Python regular expressions for static URI lookup. The graph still uses prefix matching for listener addresses. Unresolved redirects and cycles produce warnings. URL credentials and query strings are stripped from proxy_pass targets. Review output for sensitive paths before sharing.
 
 Run the synthetic checks from the repository root.
 
 ```sh
-node --test tests/nginx.test.js
+python3 tests/test_nginx.py
 ```
