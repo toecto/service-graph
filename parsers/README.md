@@ -15,6 +15,27 @@ Only `--config` is required. A missing or empty path prints help and an example 
 
 Run `python3 tests/test_parser_cli.py` from the repository root to verify the shared options.
 
+## Optional mount table for nginx and Samba
+
+Keep `_mounts.py` beside the parser when using `--fstab`. Supply a trusted mount table from the same machine as the service configuration. Relative table paths use the working directory or the explicit `--root`. The parsers never read the system mount table automatically or inspect live mount points.
+
+```sh
+python3 parsers/nginx.py --config /etc/nginx/nginx.conf --fstab /etc/fstab
+python3 parsers/samba.py --config /etc/samba/smb.conf --fstab /etc/fstab
+```
+
+An entry such as `//files.example/orders /mnt/orders cifs ro 0 0` changes a client for `/mnt/orders/archive` as follows.
+
+| Field | Value |
+| --- | --- |
+| name | files.example/orders/archive |
+| address | smb://files.example/orders/archive |
+| comment | /mnt/orders/archive |
+
+The longest mount point at a directory boundary wins. A nested local filesystem shadows a remote parent. Bind and recursive bind entries can point through other mounts. A cyclic bind keeps the local path and produces a warning. SMB and CIFS use `smb://`, NFS and NFS4 use `nfs://`, and SSHFS uses `sftp://`. Only absolute local client paths are translated. A name collision adds a numeric suffix while preserving each local path and proxy reference. Authentication options are omitted. A missing or invalid explicitly supplied table fails before JSONL output. The stunnel parser handles sockets and does not use this option.
+
+Run `python3 tests/test_fstab.py` and `node --test tests/fstab-inventory.test.js` to check mount translation and graph import.
+
 ## nginx
 
 Use Python 3.9 or later. No packages, network access or nginx installation are required.
@@ -74,11 +95,11 @@ python3 parsers/samba.py --root ./sample --config smb.conf --server files.exampl
 
 Each configuration produces one node named `<prefix> <interfaces> <port:protocol pairs> [NetBIOS name]`. Examples include `samba 0.0.0.0 139:nbt,445:smb` and `samba 192.0.2.10 1445:smb FILES`. Both `smb ports` and `server smb transports` are supported. TCP is labeled `smb`, with separate `nbt` and `quic` labels. Interface names such as eth0 remain in the node name when binding is enabled. Interfaces and port pairs are deduplicated and sorted. Use distinct `--name` prefixes for instances with identical settings.
 
-Ports distinguish node identities only. UNC addresses do not include port numbers, so clients can match several instances exporting the same share on the same host.
+Ports distinguish node identities only. Generated SMB addresses omit port numbers, so clients can match several instances exporting the same share on the same host.
 
-Each instance has its own connectors. Each enabled file share has a UNC listener linked by a proxy to a client for its local path. A read-only share uses an outgoing listener and an incoming client. A writable share uses two dual connectors. Exports with the same directory and access mode reuse a client. Listener and proxy sources point to the section declaration. The client source points to the first applicable path declaration.
+Each instance has its own connectors. Each enabled file share has an SMB listener linked by a proxy to a client for its local path. A read-only share uses an outgoing listener and an incoming client. A writable share uses two dual connectors. Exports with the same directory and access mode reuse a client. Listener and proxy sources point to the section declaration. The client source points to the first applicable path declaration.
 
-- With `bind interfaces only = no` (the default), the listener is `//0.0.0.0/share`. With binding enabled, each explicit IP gets a listener. Address masks are stripped. IPv6 hosts use brackets.
+- With `bind interfaces only = no` (the default), the listener is `smb://0.0.0.0/share`. With binding enabled, each explicit IP gets a listener. Address masks are stripped. IPv6 hosts use brackets.
 - Interface names and network prefixes without a specific host fall back to the server identity with a warning. If the fallback is required but missing, the command fails.
 - Relative includes use the supplied root. Absolute includes are read as written. Use trusted input. Nested includes preserve section context. Missing literal files and include cycles fail before any JSONL is emitted.
 - Shares inherit global defaults and may copy earlier sections. Local overrides win. The parser recognizes `path`, `directory`, `read only`, `writable` and `writeable`. It skips homes, printers, IPC$, printable shares and disabled shares. Hidden shares remain visible in the report.

@@ -220,7 +220,7 @@ def report(entry, root, server, prefix):
         readonly = settings.get("readonly", (True,))[0]
         for host in hosts:
             authority = f"[{host}]" if ":" in host and not host.startswith("[") else host
-            address = f"//{authority}/{share.name}"
+            address = f"smb://{authority}/{share.name}"
             label = share.name if len(hosts) == 1 else f"{authority}/{share.name}"
             entrance = connector(label, "listener", "out" if readonly else "dual", address, share.source)
             try:
@@ -249,6 +249,7 @@ def main():
     parser = ReportParser(description=__doc__, allow_abbrev=False,
                           epilog="Example: python3 parsers/samba.py --config /etc/samba/smb.conf")
     parser.add_argument("--config", required=True, help="Entry configuration file")
+    parser.add_argument("--fstab", type=Path, help="Optional Linux mount table for local directories")
     parser.add_argument("--root", type=Path, help="Base directory for relative paths (default: config directory)")
     parser.add_argument("--server", help="Graph server identity (default: local hostname)")
     parser.add_argument("--name", default="samba", help="Node name prefix (default: %(default)s)")
@@ -261,6 +262,11 @@ def main():
         entry = entry.absolute()
         server = args.server if args.server is not None else socket.gethostname()
         rows = report(entry, root, server, args.name)
+        if args.fstab is not None:
+            # The parser must not create a bytecode cache in its own directory.
+            sys.dont_write_bytecode = True
+            from _mounts import apply_mounts
+            apply_mounts(rows, (args.root or Path.cwd()) / args.fstab)
     except (OSError, ValueError, RuntimeError) as error:
         print(f"samba: {error}", file=sys.stderr)
         return 1

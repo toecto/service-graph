@@ -706,6 +706,7 @@ def main():
     parser = ReportParser(description=__doc__, allow_abbrev=False,
                           epilog="Example: python3 parsers/nginx.py --config /etc/nginx/nginx.conf")
     parser.add_argument("--config", required=True, help="Entry configuration file")
+    parser.add_argument("--fstab", type=Path, help="Optional Linux mount table for local directories")
     parser.add_argument("--root", type=Path, help="Base directory for relative paths (default: config directory)")
     parser.add_argument("--server", help="Graph server identity (default: local hostname)")
     parser.add_argument("--name", default="nginx", help="Node name prefix (default: %(default)s)")
@@ -719,6 +720,11 @@ def main():
         server = args.server if args.server is not None else socket.gethostname()
         config = read_config(entry, root)
         rows = report(config, server, args.name)
+        if args.fstab is not None:
+            # The parser must not create a bytecode cache in its own directory.
+            sys.dont_write_bytecode = True
+            from _mounts import apply_mounts
+            apply_mounts(rows, (args.root or Path.cwd()) / args.fstab)
     except (OSError, ValueError, RuntimeError) as error:
         print(f"nginx: {error}", file=sys.stderr)
         return 1
