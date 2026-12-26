@@ -2,23 +2,29 @@
 
 Write all parsers in Python using only the standard library. Every parser reads its inputs without modifying them. Write only UTF-8 [JSON Lines](../SERVICES_FORMAT.md) to standard output. Send help, warnings and errors to standard error. Never create output files, temporary files or caches in a parser. Never redirect output onto an input file.
 
+## Common command-line options
+
+Only `--config` is required. A missing or empty path prints help and an example to standard error and exits with status 2 before reading the configuration. Use `--help` to print help and exit successfully. Both cases leave standard output empty.
+
+| Option | Default | Purpose |
+| --- | --- | --- |
+| --config | Required | Entry file, absolute or relative to the working directory or explicit root |
+| --root | Entry file directory | Base for relative includes. An explicit root also resolves a relative entry path. |
+| --server | `socket.gethostname()` | Physical server identity. Override when analyzing a copied configuration. |
+| --name | Parser name | Prefix for generated node names |
+
+Run `python3 tests/test_parser_cli.py` from the repository root to verify the shared options.
+
 ## nginx
 
 Use Python 3.9 or later. No packages, network access or nginx installation are required.
 
 ```sh
-python3 parsers/nginx.py --server edge.example
+python3 parsers/nginx.py --config /etc/nginx/nginx.conf
 python3 parsers/nginx.py --root ./sample --config nginx.conf --server edge.example --name Gateway
 ```
 
-| Option | Default | Purpose |
-| --- | --- | --- |
-| --root | /etc/nginx/ | Base for relative config and include paths |
-| --config | nginx.conf | Entry file, absolute or relative to the root |
-| --server | empty string | Graph server identity for this installation |
-| --name | nginx | Prefix for generated node names |
-
-Supply a stable server name for wildcard and loopback matching in the graph. The parser never discovers the local machine name. Use trusted, sanitized input. Absolute include paths are read as written, even outside the root. Nested include masks expand in sorted order. Missing literal includes, include cycles and syntax errors abort the report.
+Use trusted, sanitized input. Absolute include paths are read as written, even outside the root. Nested include masks expand in sorted order. Missing literal includes, include cycles and syntax errors abort the report.
 
 The parser accepts HTTP and stream contexts and standalone HTTP server blocks. TCP and UDP bindings are separate. Numeric port ranges expand into individual listeners. Unix sockets retain the unix: prefix. It groups virtual servers by listen interface and port before generating addresses. A single site uses the interface address even with several names. Wildcard bindings produce 0.0.0.0. A loopback binding can keep an explicit localhost name. Shared bindings use each site's declared names. The ssl flag selects HTTPS. Default ports are omitted.
 
@@ -55,4 +61,62 @@ The optional graph integration checks also require Node.js.
 
 ```sh
 node --test tests/nginx-inventory.test.js tests/matching.test.js
+```
+
+## Samba
+
+Use Python 3.9 or later. No Samba installation or network access is required.
+
+```sh
+python3 parsers/samba.py --config /etc/samba/smb.conf
+python3 parsers/samba.py --root ./sample --config smb.conf --server files.example --name samba
+```
+
+Each configuration produces one node named `<prefix> <interfaces> <port:protocol pairs> [NetBIOS name]`. Examples include `samba 0.0.0.0 139:nbt,445:smb` and `samba 192.0.2.10 1445:smb FILES`. Both `smb ports` and `server smb transports` are supported. TCP is labeled `smb`, with separate `nbt` and `quic` labels. Interface names such as eth0 remain in the node name when binding is enabled. Interfaces and port pairs are deduplicated and sorted. Use distinct `--name` prefixes for instances with identical settings.
+
+Ports distinguish node identities only. UNC addresses do not include port numbers, so clients can match several instances exporting the same share on the same host.
+
+Each instance has its own connectors. Each enabled file share has a UNC listener linked by a proxy to a client for its local path. A read-only share uses an outgoing listener and an incoming client. A writable share uses two dual connectors. Exports with the same directory and access mode reuse a client. Listener and proxy sources point to the section declaration. The client source points to the first applicable path declaration.
+
+- With `bind interfaces only = no` (the default), the listener is `//0.0.0.0/share`. With binding enabled, each explicit IP gets a listener. Address masks are stripped. IPv6 hosts use brackets.
+- Interface names and network prefixes without a specific host fall back to the server identity with a warning. If the fallback is required but missing, the command fails.
+- Relative includes use the supplied root. Absolute includes are read as written. Use trusted input. Nested includes preserve section context. Missing literal files and include cycles fail before any JSONL is emitted.
+- Shares inherit global defaults and may copy earlier sections. Local overrides win. The parser recognizes `path`, `directory`, `read only`, `writable` and `writeable`. It skips homes, printers, IPC$, printable shares and disabled shares. Hidden shares remain visible in the report.
+- Known substitutions include the share name (%S), configured NetBIOS name (%L and %N), server identity (%h) and explicit local IP (%i and %j). The short server name is the fallback for %L. Unresolved path variables remain literal with a warning. Dynamic includes with unresolved variables are skipped with a warning.
+- This is a static view of share settings. It does not evaluate per-user access rules, filesystem permissions, registry shares or runtime interface configuration.
+
+Run the parser tests and optional Node.js graph checks from the repository root.
+
+```sh
+python3 tests/test_samba.py
+node --test tests/samba-inventory.test.js
+```
+
+## stunnel
+
+Use Python 3.9 or later. The parser does not require stunnel or network access.
+
+```sh
+python3 parsers/stunnel.py --config /etc/stunnel/stunnel.conf
+python3 parsers/stunnel.py --root ./sample --config stunnel.conf --server edge.example --name Tunnel
+```
+
+Directory includes expand in alphabetical order, including nested includes. Use trusted configuration files. Cycles, missing files and malformed endpoints fail before any report is printed.
+
+Each section produces one service node. The name combines the prefix and section name. Global settings apply to subsequent sections. Each accept endpoint is a dual listener. Distinct connect targets are dual clients. Each target has its own proxy route from the listener. Source paths identify the file containing the section or endpoint. A missing endpoint stays absent. A sectionless configuration with a connect target produces a node without a fabricated listener.
+
+| Setting | Listener | Client |
+| --- | --- | --- |
+| client = no (default) | tls:// | tcp:// |
+| client = yes | tcp:// | tls:// |
+
+Use numeric ports. A port alone binds all IPv4 interfaces for accept and targets localhost for connect. IPv6 addresses use brackets in the report. Local Unix sockets use `unix:/path` for plaintext and `tls+unix:/path` for TLS. The loader keeps the two modes separate.
+
+The parser reports configured endpoints. It does not resolve DNS, read referenced certificates or keys, execute commands, or infer dynamic destinations from SNI, STARTTLS or protocol negotiation. A server-side HTTP CONNECT service omits its runtime target and emits a warning. Review source paths and endpoints before sharing.
+
+Run the Python checks and optional Node.js graph integration checks from the repository root.
+
+```sh
+python3 tests/test_stunnel.py
+node --test tests/stunnel-inventory.test.js
 ```

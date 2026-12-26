@@ -10,6 +10,7 @@ import json
 from pathlib import Path
 import posixpath
 import re
+import socket
 import sys
 
 
@@ -692,20 +693,32 @@ def report(config, server, prefix):
     return rows
 
 
+class ReportParser(argparse.ArgumentParser):
+    def print_help(self, file=None):
+        super().print_help(file=sys.stderr)
+
+    def error(self, message):
+        self.print_help()
+        self.exit(2, f"{self.prog}: error: {message}\n")
+
+
 def main():
-    parser = argparse.ArgumentParser(description=__doc__, add_help=False)
-    parser.add_argument("--config", default="nginx.conf")
-    parser.add_argument("--root", type=Path, default=Path("/etc/nginx/"))
-    parser.add_argument("--server", default="")
-    parser.add_argument("--name", default="nginx")
-    parser.add_argument("-h", "--help", action="store_true")
+    parser = ReportParser(description=__doc__, allow_abbrev=False,
+                          epilog="Example: python3 parsers/nginx.py --config /etc/nginx/nginx.conf")
+    parser.add_argument("--config", required=True, help="Entry configuration file")
+    parser.add_argument("--root", type=Path, help="Base directory for relative paths (default: config directory)")
+    parser.add_argument("--server", help="Graph server identity (default: local hostname)")
+    parser.add_argument("--name", default="nginx", help="Node name prefix (default: %(default)s)")
     args = parser.parse_args()
-    if args.help:
-        parser.print_help(sys.stderr)
-        return 0
+    if not args.config.strip():
+        parser.error("--config requires a file path")
     try:
-        config = read_config(args.config, args.root.resolve())
-        rows = report(config, args.server, args.name)
+        entry = (args.root or Path.cwd()) / args.config
+        root = (args.root or entry.parent).resolve()
+        entry = entry.absolute()
+        server = args.server if args.server is not None else socket.gethostname()
+        config = read_config(entry, root)
+        rows = report(config, server, args.name)
     except (OSError, ValueError, RuntimeError) as error:
         print(f"nginx: {error}", file=sys.stderr)
         return 1
