@@ -519,18 +519,14 @@ def destinations(loc, level, parents, env, pools, uri, stream="", visited=(),
     for ancestor in reversed(ancestors):
         list(evaluate([d for d in ancestor if d.name == "set"], env))
     parents = ancestors + parents
-    extra = []
-    if not stream:
-        for name in ("index", "try_files"):
-            if not first(block, name):
-                extra.extend(inherited(block, parents, name))
     items = []
     if not visited and via is None and block is not parents[-2]:
         server_rules = [d for d in parents[-2] if d.name in ("set", "if", "return", "rewrite")]
         items.extend(evaluate(server_rules, env))
     if not any(d.name == "return" for d in items):
         items.extend(evaluate(block, env))
-    items.extend((d, env) for d in extra)
+    if not stream and not first(block, "try_files"):
+        items.extend((d, env) for d in inherited(block, parents, "try_files"))
     response = any(d.name == "return" and (d in block or d in parents[-2]) for d, _ in items)
     if response:
         items = [(d, scope) for d, scope in items if d.name in ("rewrite", "return")]
@@ -557,8 +553,6 @@ def destinations(loc, level, parents, env, pools, uri, stream="", visited=(),
                 for path in expand(file_path(loc, name), scope):
                     yield path, d.source
             redirects = [d.argument(-1)]
-        elif d.name == "index" and uri.endswith("/"):
-            redirects = d.args
         elif d.name == "return" and (d.argument() in ("301", "302", "303", "307", "308")
                                      or d.argument().startswith(("http://", "https://", "$"))):
             redirects = [d.argument(-1)]
@@ -577,8 +571,6 @@ def destinations(loc, level, parents, env, pools, uri, stream="", visited=(),
                 if target.startswith(("http://", "https://")):
                     yield re.sub(r"^(https?://)[^/]*@", r"\1", target), d.source
                     continue
-                if d.name == "index" and not target.startswith("/"):
-                    target = uri + target
                 if d.name == "rewrite" and "break" in d.args[2:]:
                     uri = target
                     continue
@@ -596,7 +588,7 @@ def destinations(loc, level, parents, env, pools, uri, stream="", visited=(),
                         item.name in PASSES for item in dest.directive.children)):
                     for path in expand(file_path(dest, target), scope):
                         yield path, d.source
-                if file_fallback or (dest is loc and d.name == "index"):
+                if file_fallback:
                     continue
                 next_uri = uri if target.startswith("@") else target
                 yield from destinations(dest, level, parents[-2:], scope, pools, next_uri,
