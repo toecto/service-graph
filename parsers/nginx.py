@@ -475,11 +475,16 @@ def inherited(block, parents, name):
     return []
 
 
+SUBREQUESTS = {"mirror", "auth_request"}
+
+
 def destinations(loc, level, parents, env, pools, uri, stream="", visited=(),
                  errors_blocked=False, via=None, subrequest=False):
     state = (loc, uri, errors_blocked, subrequest)
     repeated = any(previous == state for previous, _ in visited)
-    if repeated or len(visited) > 10:
+    # A subrequest starts its own redirect budget. Keep the parent chain for diagnostics.
+    depth = sum(previous[3] == subrequest for previous, _ in visited)
+    if repeated or depth > 10:
         reason = "cycle" if repeated else "depth limit"
         chain = " -> ".join(f"{node.uri} ({rule.name} at {rule.where})"
                             for (node, *_), rule in (*visited, (state, via or loc.directive)))
@@ -514,9 +519,18 @@ def destinations(loc, level, parents, env, pools, uri, stream="", visited=(),
     if not any(d.name == "return" for d in items):
         items.extend(evaluate(block, env))
     items.extend((d, env) for d in extra)
-    # Only main requests can start mirrors, even in a publicly reachable location.
+    # Subrequests skip access checks and mirroring even after internal redirects.
     if subrequest:
-        items = [(d, scope) for d, scope in items if d.name != "mirror"]
+        items = [(d, scope) for d, scope in items if d.name not in SUBREQUESTS]
+    # Only an unconditional return establishes a known response status.
+    response = next((d for d, _ in items if d.name == "return" and
+                     (d in block or d in parents[-2])), None)
+    if response:
+        status = response.argument() if response.argument().isdigit() else "302"
+        # Error pages are configuration, even when declared after the return.
+        items = [(d, scope) for d, scope in items if d.name in ("rewrite", "return")]
+        items.extend((d, env) for d in inherited(block, parents, "error_page")
+                     if status in d.args[:-1])
     if errors_blocked:
         items = [(d, scope) for d, scope in items if d.name != "error_page"]
     # The response may come from any active upstream member. Its actual IP
@@ -584,7 +598,8 @@ def destinations(loc, level, parents, env, pools, uri, stream="", visited=(),
                 if d.name == "rewrite" and "break" in d.args[2:]:
                     uri = target
                     continue
-                if d.name == "return" and target.startswith("/"):
+                if (d.name == "return" or (d.name == "rewrite" and
+                        d.args[-1] in ("redirect", "permanent"))) and target.startswith("/"):
                     yield scope["origin"] + target, d.source
                     continue
                 dest = lookup(level, target) if "$" not in target else None
@@ -596,7 +611,7 @@ def destinations(loc, level, parents, env, pools, uri, stream="", visited=(),
                         print(f"{d.where}: unresolved {d.name} redirect", file=sys.stderr)
                     continue
                 file_fallback = (d.name == "try_files" and target.startswith("/") and
-                                 (dest is loc or any(s[0] is dest for s, _ in visited)))
+                                 (dest is loc or any(s[0] is dest and s[3] == subrequest for s, _ in visited)))
                 if target.startswith("/") and dest.directory and (file_fallback or not any(
                         item.name in PASSES for item in dest.directive.children)):
                     for path in expand(file_path(dest, target), scope):
@@ -606,10 +621,11 @@ def destinations(loc, level, parents, env, pools, uri, stream="", visited=(),
                 next_uri = uri if target.startswith("@") else target
                 yield from destinations(dest, level, parents[-2:], scope, pools, next_uri,
                                         visited=visited + ((state, via or loc.directive),),
-                                        errors_blocked=errors_blocked or (
+                                        errors_blocked=(errors_blocked and d.name not in SUBREQUESTS) or (
                                             d.name == "error_page" and not recursive_errors),
-                                        via=d, subrequest=subrequest or d.name in ("mirror", "auth_request"))
-        if d.name == "rewrite" and ("last" in d.args[2:] or d.argument(1).startswith(("http://", "https://"))):
+                                        via=d, subrequest=subrequest or d.name in SUBREQUESTS)
+        if d.name == "rewrite" and (d.args[-1] in ("last", "redirect", "permanent") or
+                                    d.argument(1).startswith(("http://", "https://", "$scheme"))):
             break
 
 
