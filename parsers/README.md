@@ -70,6 +70,8 @@ Public locations produce dual listeners. Proxy targets, root and alias directori
 
 ### Redirects and errors
 
+Only main requests start mirrors. Subrequests created by mirror or auth_request retain their subrequest status across internal redirects. Public mirror destinations keep their own listeners. Multiple mirror directives add destinations, while a local `mirror off` disables inherited mirrors.
+
 The parser tracks the location, current URI and whether another error page is allowed. It honors inherited and local `recursive_error_pages` settings. The default is off. Static error pages use the target file under the effective root or alias.
 
 When the final URI in `try_files` returns to a location on the active branch, the parser assumes the file exists and stops following that branch. It derives the file path from the target root or alias when available. This assumption does not apply to named destinations such as `@backend`.

@@ -476,13 +476,13 @@ def inherited(block, parents, name):
 
 
 def destinations(loc, level, parents, env, pools, uri, stream="", visited=(),
-                 errors_blocked=False, via=None):
-    state = (loc, uri, errors_blocked)
+                 errors_blocked=False, via=None, subrequest=False):
+    state = (loc, uri, errors_blocked, subrequest)
     repeated = any(previous == state for previous, _ in visited)
     if repeated or len(visited) > 10:
         reason = "cycle" if repeated else "depth limit"
         chain = " -> ".join(f"{node.uri} ({rule.name} at {rule.where})"
-                            for (node, _, _), rule in (*visited, (state, via or loc.directive)))
+                            for (node, *_), rule in (*visited, (state, via or loc.directive)))
         raise ValueError(f"internal redirect {reason}: {chain}")
     env = dict(env, uri=uri)
     block = loc.directive.children
@@ -514,6 +514,9 @@ def destinations(loc, level, parents, env, pools, uri, stream="", visited=(),
     if not any(d.name == "return" for d in items):
         items.extend(evaluate(block, env))
     items.extend((d, env) for d in extra)
+    # Only main requests can start mirrors, even in a publicly reachable location.
+    if subrequest:
+        items = [(d, scope) for d, scope in items if d.name != "mirror"]
     if errors_blocked:
         items = [(d, scope) for d, scope in items if d.name != "error_page"]
     # The response may come from any active upstream member. Its actual IP
@@ -605,7 +608,7 @@ def destinations(loc, level, parents, env, pools, uri, stream="", visited=(),
                                         visited=visited + ((state, via or loc.directive),),
                                         errors_blocked=errors_blocked or (
                                             d.name == "error_page" and not recursive_errors),
-                                        via=d)
+                                        via=d, subrequest=subrequest or d.name in ("mirror", "auth_request"))
         if d.name == "rewrite" and ("last" in d.args[2:] or d.argument(1).startswith(("http://", "https://"))):
             break
 
