@@ -63,18 +63,18 @@ Public locations produce dual listeners. Proxy targets, root and alias directori
 
 - An upstream group expands into its configured members, including backup members and excluding down members. No DNS queries or health checks are performed.
 - A proxy_pass without a URI keeps the known request path. An explicit URI replaces that prefix. The report also extracts FastCGI, gRPC, uWSGI, SCGI and Memcached destinations. Unix sockets are local to the physical server.
-- Internal routing covers try_files, auth_request, mirror, error_page, index and rewrite. Return redirects are represented by possible destination URLs. An external redirect is a client-side navigation represented as a graph route.
-- The parser expands named and braced references, set assignments, map and geo tables, known request fields and available captures. Unknown map or geo keys can produce several possible destinations. The response variable $upstream_addr is approximated by the configured peers for error_page redirects.
+- Internal routing covers try_files, index and rewrite. Return redirects are represented by possible destination URLs. An external redirect is a client-side navigation represented as a graph route.
+- The parser expands named and braced references, set assignments, map and geo tables, known request fields and available captures. Unknown map or geo keys can produce several possible destinations.
 - Static equality, inequality and regular expression conditions can select a branch. If a condition depends on request data, the report may contain both branches. For an unresolved variable in a destination path, keep the complete directory prefix and put the expression in the connector comment. Omit clients with an unknown host, port or no usable prefix. Both cases produce a warning on standard error. After mount translation the comment includes the local path and any unresolved expressions.
 - The optional nginx field on a listener carries virtual host and location selection rules. The graph applies these before following proxy records. Default servers require a known destination server. No DNS aliases are created.
 
 ### Redirects and errors
 
-Only main requests start mirrors and authorization checks. A subrequest created by `mirror` or `auth_request` skips both directives, including after internal redirects. Each subrequest has its own redirect limit. Public destinations keep their own listeners. The local settings `mirror off` and `auth_request off` disable the corresponding inherited rules.
+The parser resolves each effective `auth_request` and `mirror` to its final destinations. Each node gets one standalone client per service role and destination address, such as `auth identity/check` or `mirror audit/copy`. These clients have no proxy records. Public service locations keep their own listeners, ordinary clients and proxy records. Internal locations have no public listener.
 
-The rewrite flags `redirect` and `permanent` produce external destinations. An unconditional return skips access checks and selects only error pages for the returned status.
+Each service request has its own redirect limit and skips further authorization checks and mirrors. Local `mirror off` and `auth_request off` disable inherited rules. For an inherited service rule, the parser uses `/` as the common request path for `$request_uri`.
 
-The parser tracks the location, current URI and whether another error page is allowed. It honors inherited and local `recursive_error_pages` settings. The default is off. Static error pages use the target file under the effective root or alias.
+The parser ignores `error_page` and `recursive_error_pages`. Public error handlers remain ordinary locations. The rewrite flags `redirect` and `permanent` produce external destinations. An unconditional return skips access checks.
 
 When the final URI in `try_files` returns to a location on the active branch, the parser assumes the file exists and stops following that branch. It derives the file path from the target root or alias when available. This assumption does not apply to named destinations such as `@backend`.
 

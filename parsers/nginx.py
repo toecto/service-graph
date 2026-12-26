@@ -475,19 +475,33 @@ def inherited(block, parents, name):
     return []
 
 
-SUBREQUESTS = {"mirror", "auth_request"}
+SERVICE_ROLES = {"mirror": "mirror", "auth_request": "auth"}
+
+
+def collect_services(block, parents, env, services):
+    # Collect each effective service rule once per binding. Never attach its
+    # destination to the listener that happened to inherit the rule.
+    for role in SERVICE_ROLES:
+        for rule in inherited(block, parents, role):
+            if rule.argument() == "off":
+                continue
+            for target in expand(rule.argument().split("?", 1)[0], env):
+                key = (rule, env["origin"], target)
+                if key not in services:
+                    scope = env.copy()
+                    if rule not in block:
+                        scope["request_uri"] = "/"
+                    services[key] = scope
 
 
 def destinations(loc, level, parents, env, pools, uri, stream="", visited=(),
-                 errors_blocked=False, via=None, subrequest=False):
-    state = (loc, uri, errors_blocked, subrequest)
+                 via=None, services=None):
+    state = (loc, uri)
     repeated = any(previous == state for previous, _ in visited)
-    # A subrequest starts its own redirect budget. Keep the parent chain for diagnostics.
-    depth = sum(previous[3] == subrequest for previous, _ in visited)
-    if repeated or depth > 10:
+    if repeated or len(visited) > 10:
         reason = "cycle" if repeated else "depth limit"
         chain = " -> ".join(f"{node.uri} ({rule.name} at {rule.where})"
-                            for (node, *_), rule in (*visited, (state, via or loc.directive)))
+                            for (node, _), rule in (*visited, (state, via or loc.directive)))
         raise ValueError(f"internal redirect {reason}: {chain}")
     env = dict(env, uri=uri)
     block = loc.directive.children
@@ -505,58 +519,30 @@ def destinations(loc, level, parents, env, pools, uri, stream="", visited=(),
     for ancestor in reversed(ancestors):
         list(evaluate([d for d in ancestor if d.name == "set"], env))
     parents = ancestors + parents
-    setting = inherited(block, parents, "recursive_error_pages")
-    recursive_errors = bool(setting and setting[0].argument() == "on")
     extra = []
     if not stream:
-        for name in ("error_page", "auth_request", "mirror", "index", "try_files"):
+        for name in ("index", "try_files"):
             if not first(block, name):
                 extra.extend(inherited(block, parents, name))
     items = []
-    if not visited and block is not parents[-2]:
+    if not visited and via is None and block is not parents[-2]:
         server_rules = [d for d in parents[-2] if d.name in ("set", "if", "return", "rewrite")]
         items.extend(evaluate(server_rules, env))
     if not any(d.name == "return" for d in items):
         items.extend(evaluate(block, env))
     items.extend((d, env) for d in extra)
-    # Subrequests skip access checks and mirroring even after internal redirects.
-    if subrequest:
-        items = [(d, scope) for d, scope in items if d.name not in SUBREQUESTS]
-    # Only an unconditional return establishes a known response status.
-    response = next((d for d, _ in items if d.name == "return" and
-                     (d in block or d in parents[-2])), None)
+    response = any(d.name == "return" and (d in block or d in parents[-2]) for d, _ in items)
     if response:
-        status = response.argument() if response.argument().isdigit() else "302"
-        # Error pages are configuration, even when declared after the return.
         items = [(d, scope) for d, scope in items if d.name in ("rewrite", "return")]
-        items.extend((d, env) for d in inherited(block, parents, "error_page")
-                     if status in d.args[:-1])
-    if errors_blocked:
-        items = [(d, scope) for d, scope in items if d.name != "error_page"]
-    # The response may come from any active upstream member. Its actual IP
-    # is unavailable without a request, so retain the configured addresses.
-    upstreams = {}
-    if any(d.name == "error_page" for d, _ in items):
-        for d, scope in items:
-            if d.name not in PASSES:
-                continue
-            for value in expand(d.argument().split("?", 1)[0], scope):
-                if VARIABLE.search(value) or not value or value == "off":
-                    continue
-                for endpoint, _ in endpoints(d, value, pools, uri, stream):
-                    peer = endpoint.split("://", 1)[1].split("/", 1)[0] if "://" in endpoint else endpoint
-                    upstreams[peer] = None
-    # A static error page already has a concrete file destination.
-    static_error = via and via.name == "error_page" and not loc.uri.startswith("@")
-    if loc.directory and not static_error and (not any(d.name in PASSES for d, _ in items)
+    elif services is not None and not stream:
+        collect_services(block, parents, env, services)
+    if loc.directory and (not any(d.name in PASSES for d, _ in items)
                           or first(block, "try_files") or loc.directory in block):
         for base in expand(loc.directory.argument(), env):
             yield base, loc.directory.source
 
     for d, scope in items:
         scope = dict(scope, uri=uri)
-        if d.name == "error_page" and upstreams:
-            scope["upstream_addr"] = list(upstreams)
         if d.name in PASSES:
             for value in expand(d.argument().split("?", 1)[0], scope):
                 if value and value != "off":
@@ -570,8 +556,6 @@ def destinations(loc, level, parents, env, pools, uri, stream="", visited=(),
                     continue
                 for path in expand(file_path(loc, name), scope):
                     yield path, d.source
-            redirects = [d.argument(-1)]
-        elif d.name in ("error_page", "auth_request", "mirror"):
             redirects = [d.argument(-1)]
         elif d.name == "index" and uri.endswith("/"):
             redirects = d.args
@@ -604,14 +588,10 @@ def destinations(loc, level, parents, env, pools, uri, stream="", visited=(),
                     continue
                 dest = lookup(level, target) if "$" not in target else None
                 if not dest:
-                    if target.startswith("/") and d.name == "error_page" and loc.directory:
-                        for path in expand(file_path(loc, target), scope):
-                            yield path, d.source
-                    else:
-                        print(f"{d.where}: unresolved {d.name} redirect", file=sys.stderr)
+                    print(f"{d.where}: unresolved {d.name} redirect", file=sys.stderr)
                     continue
                 file_fallback = (d.name == "try_files" and target.startswith("/") and
-                                 (dest is loc or any(s[0] is dest and s[3] == subrequest for s, _ in visited)))
+                                 (dest is loc or any(s[0] is dest for s, _ in visited)))
                 if target.startswith("/") and dest.directory and (file_fallback or not any(
                         item.name in PASSES for item in dest.directive.children)):
                     for path in expand(file_path(dest, target), scope):
@@ -621,9 +601,7 @@ def destinations(loc, level, parents, env, pools, uri, stream="", visited=(),
                 next_uri = uri if target.startswith("@") else target
                 yield from destinations(dest, level, parents[-2:], scope, pools, next_uri,
                                         visited=visited + ((state, via or loc.directive),),
-                                        errors_blocked=(errors_blocked and d.name not in SUBREQUESTS) or (
-                                            d.name == "error_page" and not recursive_errors),
-                                        via=d, subrequest=subrequest or d.name in SUBREQUESTS)
+                                        via=d, services=services)
         if d.name == "rewrite" and (d.args[-1] in ("last", "redirect", "permanent") or
                                     d.argument(1).startswith(("http://", "https://", "$scheme"))):
             break
@@ -660,6 +638,7 @@ def site_report(server, node_name, http, site, binding, stream, pools):
     client_sources = {}
     expressions = {}
     routes = []
+    services = {}
     names = set()
 
     def add(record, source, **fields):
@@ -670,6 +649,21 @@ def site_report(server, node_name, http, site, binding, stream, pools):
         add("connector", source, name=name, role=role, direction="dual", address=address, **fields)
         return name
 
+    def collect(outputs, rule, purpose=""):
+        targets = {}
+        for address, source in outputs:
+            concrete = known_destination(address)
+            key = (purpose, concrete)
+            if concrete != address:
+                action = "using known prefix" if concrete else "skipping client"
+                print(f"{rule.where}: unresolved variable in destination, {action}", file=sys.stderr)
+                if concrete:
+                    expressions.setdefault(key, {})[address] = None
+            if concrete:
+                client_sources.setdefault(key, source)
+                targets[key] = None
+        return targets
+
     add("node", site.source, type="service")
     base = first(site.children, "root") or first(http, "root")
     level = locations(site.children, base)
@@ -677,14 +671,13 @@ def site_report(server, node_name, http, site, binding, stream, pools):
         level = [Location(site, "" if stream else "/", "", False, None if stream else base)]
     elif not lookup(level, "/"):
         server_routes = any(d.name in ("return", "rewrite", "try_files") for d in site.children)
-        only_internal = all(loc.internal for loc in level)
-        if server_routes or (only_internal and inherited(site.children, [http], "error_page")):
+        if server_routes:
             level.append(Location(site, "/", "", False, base))
     schemes = Counter(meta["scheme"] for meta in binding.origins.values())
     tables = {d.argument(-1).lstrip("$"): d for d in http if d.name in ("map", "geo")}
-    for order, loc in enumerate(walk(level)):
-        if loc.internal:
-            continue
+    visible = [(i, loc) for i, loc in enumerate(walk(level)) if not loc.internal]
+    # A server with only internal handlers can still declare service clients.
+    for order, loc in visible or [(0, Location(site, "/", "", False, base))]:
         label = " ".join(filter(None, (loc.modifier, loc.uri)))
         for (origin, virtual), meta in binding.origins.items():
             scheme = meta["scheme"]
@@ -696,8 +689,6 @@ def site_report(server, node_name, http, site, binding, stream, pools):
             uri = "" if pattern else loc.uri
             info = dict(meta, modifier=loc.modifier, path=loc.uri, order=order)
             address = origin + (":" if origin.startswith("unix:") and uri else "") + uri
-            entrance = connector(listener.strip() or origin, "listener", address,
-                                 loc.directive.source, nginx=info)
             host = meta["host"]
             if "virtual" not in meta and first(site.children, "server_name"):
                 host = meta["serverName"]
@@ -707,36 +698,43 @@ def site_report(server, node_name, http, site, binding, stream, pools):
                        scheme=scheme, protocol=scheme.upper(), hostname=server or "$hostname",
                        https="on" if scheme == "https" else "", origin=origin,
                        uri=uri, request_uri=uri or "$request_uri")
-            targets = {}
-            for address, source in destinations(loc, level, [site.children, http], env, pools, uri,
-                                                scheme if stream else ""):
-                concrete = known_destination(address)
-                if concrete != address:
-                    action = "using known prefix" if concrete else "skipping client"
-                    print(f"{loc.directive.where}: unresolved variable in destination, {action}", file=sys.stderr)
-                    if concrete:
-                        expressions.setdefault(concrete, {})[address] = None
-                    address = concrete
-                if address:
-                    targets.setdefault(address, source)
-            for address, source in targets.items():
-                client_sources.setdefault(address, source)
-                routes.append((entrance, address, loc.directive.source))
+            if not visible:
+                list(evaluate([d for d in site.children if d.name == "set"], env))
+                collect_services(site.children, [http], env, services)
+                continue
+            entrance = connector(listener.strip() or origin, "listener", address,
+                                 loc.directive.source, nginx=info)
+            outputs = destinations(loc, level, [site.children, http], env, pools, uri,
+                                   scheme if stream else "", services=services)
+            for key in collect(outputs, loc.directive):
+                routes.append((entrance, key, loc.directive.source))
 
-    # Reserve every listener first and compare distinct destinations across the site.
-    labels = {address: re.sub(r"^https?://", "", address, flags=re.I)
-              for address in client_sources}
-    counts = Counter(labels.values())
+    # Service requests start fresh redirect chains. They neither inherit
+    # further service requests nor create proxy rows from public entrances.
+    for (rule, _, target), scope in services.items():
+        dest = lookup(level, target) if target and "$" not in target else None
+        if not dest:
+            print(f"{rule.where}: unresolved {rule.name} destination", file=sys.stderr)
+            continue
+        outputs = destinations(dest, level, [site.children, http], scope, pools, target, via=rule)
+        collect(outputs, rule, SERVICE_ROLES[rule.name])
+
+    # Keep ordinary client names stable even when a service uses the same URL.
+    labels = {key: re.sub(r"^https?://", "", key[1], flags=re.I) for key in client_sources}
+    counts = Counter((key[0], label) for key, label in labels.items())
     clients = {}
-    for address, label in labels.items():
-        if counts[label] > 1:
+    for key, label in labels.items():
+        purpose, address = key
+        if counts[purpose, label] > 1:
             label = address
+        if purpose:
+            label = f"{purpose} {label}"
         if label in names:
             label = "→ " + label
-        fields = {"comment": "\n".join(expressions[address])} if address in expressions else {}
-        clients[address] = connector(label, "client", address, client_sources[address], **fields)
-    for entrance, address, source in routes:
-        add("proxy", source, **{"from": entrance, "to": clients[address]})
+        fields = {"comment": "\n".join(expressions[key])} if key in expressions else {}
+        clients[key] = connector(label, "client", address, client_sources[key], **fields)
+    for entrance, key, source in routes:
+        add("proxy", source, **{"from": entrance, "to": clients[key]})
     return rows
 
 

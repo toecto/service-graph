@@ -117,6 +117,9 @@ def apply_mounts(rows, file):
         renamed = {}
         for row, remote in changes:
             label = remote.split("://", 1)[1]
+            prefix, _, path = row["name"].partition(" ")
+            if prefix in ("auth", "mirror") and path == row["address"]:
+                label = f"{prefix} {label}"
             name = label
             index = 1
             while name in reserved:
