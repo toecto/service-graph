@@ -182,7 +182,7 @@ def bindings(settings, server):
     return list(hosts), sorted(interfaces or hosts)
 
 
-def report(entry, root, server, prefix):
+def report(entry, root, server, prefix, remote_path=None):
     defaults, shares = read_config(entry, root, server)
     hosts, interfaces = bindings(defaults, server)
     ports = defaults.get("serversmbtransports", (DEFAULT_PORTS,))[0]
@@ -196,14 +196,14 @@ def report(entry, root, server, prefix):
     def add(record, source, **fields):
         rows.append(dict(record=record, server=server, nodeName=name, **fields, source=source))
 
-    def connector(label, role, direction, address, source):
+    def connector(label, role, direction, address, source, **fields):
         candidate = label
         index = 1
         while candidate in used:
             index += 1
             candidate = f"{label} #{index}"
         used.add(candidate)
-        add("connector", source, name=candidate, role=role, direction=direction, address=address)
+        add("connector", source, name=candidate, role=role, direction=direction, address=address, **fields)
         return candidate
 
     add("node", str(entry), type="service")
@@ -222,16 +222,21 @@ def report(entry, root, server, prefix):
             authority = f"[{host}]" if ":" in host and not host.startswith("[") else host
             address = f"smb://{authority}/{share.name}"
             label = share.name if len(hosts) == 1 else f"{authority}/{share.name}"
-            entrance = connector(label, "listener", "out" if readonly else "dual", address, share.source)
             try:
                 ip = None if ipaddress.ip_address(host).is_unspecified else host
             except ValueError:
                 ip = None
             path, _ = expand(raw, defaults, server, source, share.name, ip)
+            remote = remote_path(path) if remote_path else None
+            fields = {} if remote else {"comment": path}
+            entrance = connector(label, "listener", "out" if readonly else "dual", address, share.source, **fields)
+            if not remote:
+                continue
             # The same directory can be exported with different permissions.
             key = path, readonly
             if key not in clients:
-                clients[key] = connector(path, "client", "in" if readonly else "dual", path, source)
+                clients[key] = connector(remote.split("://", 1)[1], "client",
+                                         "in" if readonly else "dual", remote, source, comment=path)
             add("proxy", share.source, **{"from": entrance, "to": clients[key]})
     return rows
 
@@ -261,12 +266,13 @@ def main():
         root = (args.root or entry.parent).resolve()
         entry = entry.absolute()
         server = args.server if args.server is not None else socket.gethostname()
-        rows = report(entry, root, server, args.name)
+        remote_path = None
         if args.fstab is not None:
             # The parser must not create a bytecode cache in its own directory.
             sys.dont_write_bytecode = True
-            from _mounts import apply_mounts
-            apply_mounts(rows, (args.root or Path.cwd()) / args.fstab)
+            from _mounts import mount_resolver
+            remote_path = mount_resolver((args.root or Path.cwd()) / args.fstab)
+        rows = report(entry, root, server, args.name, remote_path)
     except (OSError, ValueError, RuntimeError) as error:
         print(f"samba: {error}", file=sys.stderr)
         return 1

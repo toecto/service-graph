@@ -535,14 +535,15 @@ def destinations(loc, level, parents, env, pools, uri, stream="", visited=(),
     if loc.directory and (not any(d.name in PASSES for d, _ in items)
                           or first(block, "try_files") or loc.directory in block):
         for base in expand(loc.directory.argument(), env):
-            yield base, loc.directory.source
+            yield base, loc.directory.source, True
 
     for d, scope in items:
         scope = dict(scope, uri=uri)
         if d.name in PASSES:
             for value in expand(d.argument().split("?", 1)[0], scope):
                 if value and value != "off":
-                    yield from endpoints(d, re.split(r"[?#]", value)[0], pools, uri, stream)
+                    for endpoint, source in endpoints(d, re.split(r"[?#]", value)[0], pools, uri, stream):
+                        yield endpoint, source, False
             continue
         if stream:
             continue
@@ -551,7 +552,7 @@ def destinations(loc, level, parents, env, pools, uri, stream="", visited=(),
                 if name in (".", "./") or (loc.directory and name.rstrip("/") in ("$uri", "${uri}")):
                     continue
                 for path in expand(file_path(loc, name), scope):
-                    yield path, d.source
+                    yield path, d.source, True
             redirects = [d.argument(-1)]
         elif d.name == "return" and (d.argument() in ("301", "302", "303", "307", "308")
                                      or d.argument().startswith(("http://", "https://", "$"))):
@@ -569,14 +570,14 @@ def destinations(loc, level, parents, env, pools, uri, stream="", visited=(),
                 continue
             for target in expand(raw.split("?", 1)[0], scope):
                 if target.startswith(("http://", "https://")):
-                    yield re.sub(r"^(https?://)[^/]*@", r"\1", target), d.source
+                    yield re.sub(r"^(https?://)[^/]*@", r"\1", target), d.source, False
                     continue
                 if d.name == "rewrite" and "break" in d.args[2:]:
                     uri = target
                     continue
                 if (d.name == "return" or (d.name == "rewrite" and
                         d.args[-1] in ("redirect", "permanent"))) and target.startswith("/"):
-                    yield scope["origin"] + target, d.source
+                    yield scope["origin"] + target, d.source, False
                     continue
                 dest = lookup(level, target) if "$" not in target else None
                 if not dest:
@@ -587,7 +588,7 @@ def destinations(loc, level, parents, env, pools, uri, stream="", visited=(),
                 if target.startswith("/") and dest.directory and (file_fallback or not any(
                         item.name in PASSES for item in dest.directive.children)):
                     for path in expand(file_path(dest, target), scope):
-                        yield path, d.source
+                        yield path, d.source, True
                 if file_fallback:
                     continue
                 next_uri = uri if target.startswith("@") else target
@@ -625,10 +626,11 @@ def unique_name(label, used):
     return name
 
 
-def site_report(server, node_name, http, site, binding, stream, pools):
+def site_report(server, node_name, http, site, binding, stream, pools, remote_path):
     rows = []
     client_sources = {}
     expressions = {}
+    remotes = {}
     routes = []
     services = {}
     names = set()
@@ -641,19 +643,29 @@ def site_report(server, node_name, http, site, binding, stream, pools):
         add("connector", source, name=name, role=role, direction="dual", address=address, **fields)
         return name
 
-    def collect(outputs, rule, purpose=""):
+    def collect(outputs, rule, purpose="", local=None):
         targets = {}
-        for address, source in outputs:
+        for address, source, is_file in outputs:
             concrete = known_destination(address)
             key = (purpose, concrete)
             if concrete != address:
                 action = "using known prefix" if concrete else "skipping client"
                 print(f"{rule.where}: unresolved variable in destination, {action}", file=sys.stderr)
-                if concrete:
-                    expressions.setdefault(key, {})[address] = None
-            if concrete:
-                client_sources.setdefault(key, source)
-                targets[key] = None
+            if not concrete:
+                continue
+            if is_file:
+                remote = remote_path(concrete) if remote_path else None
+                if remote:
+                    remotes[key] = remote
+                    expressions.setdefault(key, {})[concrete] = None
+                elif local is not None:
+                    local[concrete] = None
+                    local[address] = None
+                    continue
+            if concrete != address:
+                expressions.setdefault(key, {})[address] = None
+            client_sources.setdefault(key, source)
+            targets[key] = None
         return targets
 
     add("node", site.source, type="service")
@@ -694,11 +706,14 @@ def site_report(server, node_name, http, site, binding, stream, pools):
                 list(evaluate([d for d in site.children if d.name == "set"], env))
                 collect_services(site.children, [http], env, services)
                 continue
-            entrance = connector(listener.strip() or origin, "listener", address,
-                                 loc.directive.source, nginx=info)
             outputs = destinations(loc, level, [site.children, http], env, pools, uri,
                                    scheme if stream else "", services=services)
-            for key in collect(outputs, loc.directive):
+            local = {}
+            targets = collect(outputs, loc.directive, local=local)
+            fields = {"comment": "\n".join(local)} if local else {}
+            entrance = connector(listener.strip() or origin, "listener", address,
+                                 loc.directive.source, nginx=info, **fields)
+            for key in targets:
                 routes.append((entrance, key, loc.directive.source))
 
     # Service requests start fresh redirect chains. They neither inherit
@@ -717,7 +732,10 @@ def site_report(server, node_name, http, site, binding, stream, pools):
     clients = {}
     for key, label in labels.items():
         purpose, address = key
-        if counts[purpose, label] > 1:
+        if key in remotes:
+            address = remotes[key]
+            label = address.split("://", 1)[1]
+        elif counts[purpose, label] > 1:
             label = address
         if purpose:
             label = f"{purpose} {label}"
@@ -730,7 +748,7 @@ def site_report(server, node_name, http, site, binding, stream, pools):
     return rows
 
 
-def report(config, server, prefix):
+def report(config, server, prefix, remote_path=None):
     rows = []
     names = set()
     contexts = [(d.children, d.name == "stream") for d in config if d.name in ("http", "stream")]
@@ -740,7 +758,7 @@ def report(config, server, prefix):
         pools = upstream_groups(http)
         for site, binding in bindings(http, stream):
             name = unique_name(binding.node_name(prefix), names)
-            rows.extend(site_report(server, name, http, site, binding, stream, pools))
+            rows.extend(site_report(server, name, http, site, binding, stream, pools, remote_path))
     return rows
 
 
@@ -770,12 +788,13 @@ def main():
         entry = entry.absolute()
         server = args.server if args.server is not None else socket.gethostname()
         config = read_config(entry, root)
-        rows = report(config, server, args.name)
+        remote_path = None
         if args.fstab is not None:
             # The parser must not create a bytecode cache in its own directory.
             sys.dont_write_bytecode = True
-            from _mounts import apply_mounts
-            apply_mounts(rows, (args.root or Path.cwd()) / args.fstab)
+            from _mounts import mount_resolver
+            remote_path = mount_resolver((args.root or Path.cwd()) / args.fstab)
+        rows = report(config, server, args.name, remote_path)
     except (OSError, ValueError, RuntimeError) as error:
         print(f"nginx: {error}", file=sys.stderr)
         return 1

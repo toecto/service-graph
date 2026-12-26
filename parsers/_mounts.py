@@ -3,7 +3,6 @@
 import posixpath
 import re
 import sys
-from collections import defaultdict
 
 
 def unescape(field):
@@ -97,39 +96,7 @@ def resolve(path, mounts):
         current = posixpath.normpath(posixpath.join(base, suffix))
 
 
-def apply_mounts(rows, file):
-    """Rename clients and repair references within each node as one operation."""
+def mount_resolver(file):
+    """Read one explicit table and resolve paths against that snapshot."""
     mounts = read_mounts(file)
-    nodes = defaultdict(list)
-    for row in rows:
-        nodes[row["server"], row["nodeName"]].append(row)
-    for records in nodes.values():
-        reserved = set()
-        changes = []
-        for row in records:
-            if row["record"] != "connector":
-                continue
-            remote = resolve(row["address"], mounts) if row["role"] == "client" else None
-            if remote:
-                changes.append((row, remote))
-            else:
-                reserved.add(row["name"])
-        renamed = {}
-        for row, remote in changes:
-            label = remote.split("://", 1)[1]
-            prefix, _, path = row["name"].partition(" ")
-            if prefix in ("auth", "mirror") and path == row["address"]:
-                label = f"{prefix} {label}"
-            name = label
-            index = 1
-            while name in reserved:
-                index += 1
-                name = f"{label} #{index}"
-            reserved.add(name)
-            renamed[row["name"]] = name
-            comment = "\n".join(filter(None, (row["address"], row.get("comment"))))
-            row.update(name=name, address=remote, comment=comment)
-        for row in records:
-            if row["record"] == "proxy":
-                for key in ("from", "to"):
-                    row[key] = renamed.get(row[key], row[key])
+    return lambda path: resolve(path, mounts)

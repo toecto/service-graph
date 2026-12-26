@@ -24,6 +24,8 @@ python3 parsers/nginx.py --config /etc/nginx/nginx.conf --fstab /etc/fstab
 python3 parsers/samba.py --config /etc/samba/smb.conf --fstab /etc/fstab
 ```
 
+Both parsers put local paths in the listener's `comment`, one distinct path per line. Local paths produce no client or proxy. Without `--fstab`, all filesystem paths served by a listener are local. With a table, a remote mount produces a client and proxy, and the client comment retains the original path. One listener can have both local comments and remote routes.
+
 An entry such as `//files.example/orders /mnt/orders cifs ro 0 0` changes a client for `/mnt/orders/archive` as follows.
 
 | Field | Value |
@@ -53,11 +55,11 @@ Each HTTP server block produces one node. Its name combines the prefix, sorted i
 
 Listener names use the location expression including any modifier. For multiple origins the parser prefixes the protocol, for example `https /api/`. When several origins use the same protocol, their full origins distinguish them. Clients and proxy references are scoped to a single node.
 
-HTTP client names omit the scheme unless distinct destinations would share the same name. In that case both retain their schemes. File clients use their paths. A client whose name matches a listener gets a leading `→ `. Proxy rows refer to the resulting names. These naming rules leave addresses unchanged.
+HTTP client names omit the scheme unless distinct destinations would share the same name. In that case both retain their schemes. Remote file client names omit the protocol. A client whose name matches a listener gets a leading `→ `. Proxy rows refer to the resulting names. These naming rules leave addresses unchanged.
 
 Each source is an absolute file path. Nodes use the server declaration, listeners and proxy rows use the public location, and clients use the first directive that supplied their destination. Review paths before sharing a report.
 
-Public locations produce dual listeners. Proxy targets, root and alias directories and try_files candidates produce dual clients. Identical destinations share one client. Proxy records connect each entrance to its possible destinations. Named locations and locations marked internal never produce public listeners. A final try_files URI or named location is followed within its virtual server. A status code ends the search. A bare ./ check without a configured directory adds no destination.
+Public locations produce dual listeners. Proxy targets produce dual clients. Paths from `root`, `alias` and `try_files` follow the mount table rules above. Identical destinations share one client. Proxy records connect each entrance to its possible destinations. Named locations and locations marked internal never produce public listeners. A final try_files URI or named location is followed within its virtual server. A status code ends the search. A bare ./ check without a configured directory adds no destination.
 
 ### Routing and variables
 
@@ -109,7 +111,7 @@ Each configuration produces one node named `<prefix> <interfaces> <port:protocol
 
 Ports distinguish node identities only. Generated SMB addresses omit port numbers, so clients can match several instances exporting the same share on the same host.
 
-Each instance has its own connectors. Each enabled file share has an SMB listener linked by a proxy to a client for its local path. A read-only share uses an outgoing listener and an incoming client. A writable share uses two dual connectors. Exports with the same directory and access mode reuse a client. Listener and proxy sources point to the section declaration. The client source points to the first applicable path declaration.
+Each instance has its own connectors. Each enabled file share has an SMB listener. A read-only share uses an outgoing listener and a writable share uses a dual listener. For a remote mount the corresponding client is incoming or dual, respectively. Exports with the same remote-backed directory and access mode reuse a client. Listener and proxy sources point to the section declaration. The client source points to the first applicable path declaration.
 
 - With `bind interfaces only = no` (the default), the listener is `smb://0.0.0.0/share`. With binding enabled, each explicit IP gets a listener. Address masks are stripped. IPv6 hosts use brackets.
 - Interface names and network prefixes without a specific host fall back to the server identity with a warning. If the fallback is required but missing, the command fails.
