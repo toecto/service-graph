@@ -1,9 +1,11 @@
 #!/usr/bin/env python3
-"""Read nginx HTTP configuration and emit a Service Graph JSONL report."""
+"""Read nginx HTTP and stream configuration and emit a Service Graph JSONL report."""
 
 import argparse
+from collections import Counter
 from dataclasses import dataclass, field
 import glob
+import ipaddress
 import json
 from pathlib import Path
 import posixpath
@@ -15,8 +17,13 @@ import sys
 class Directive:
     name: str
     args: list
-    where: str
+    source: str
+    line: int
     children: list = field(default_factory=list)
+
+    @property
+    def where(self):
+        return f"{self.source}:{self.line}"
 
     def argument(self, index=0):
         try:
@@ -90,6 +97,7 @@ def read_config(file, root, stack=()):
     words = []
     for line, symbol, value in tokens(real.read_text(encoding="utf-8-sig"), file):
         if not words:
+            start = line
             where = f"{file}:{line}"
         if not symbol:
             words.append(value)
@@ -115,7 +123,7 @@ def read_config(file, root, stack=()):
             for child in files:
                 levels[-1].extend(read_config(child, root, stack + (real,)))
         else:
-            directive = Directive(name, args, where)
+            directive = Directive(name, args, str(real), start)
             levels[-1].append(directive)
             if value == "{":
                 levels.append(directive.children)
@@ -124,44 +132,85 @@ def read_config(file, root, stack=()):
     return levels[0]
 
 
-def bindings(http):
+@dataclass
+class SiteBindings:
+    interfaces: set = field(default_factory=set)
+    ports: set = field(default_factory=set)
+    shared_names: set = field(default_factory=set)
+    origins: dict = field(default_factory=dict)
+
+    def node_name(self, prefix):
+        interfaces = ",".join(sorted(self.interfaces))
+        ports = ",".join(f"{port}:{scheme}" for port, scheme in sorted(self.ports))
+        names = ",".join(sorted(self.shared_names))
+        return " ".join(filter(None, (prefix, interfaces, ports, names)))
+
+
+def sockets(listen, stream):
+    address = listen.argument()
+    transport = "udp" if stream and "udp" in listen.args else "tcp" if stream else "http"
+    if address.startswith("unix:"):
+        yield address, 0, transport
+        return
+    if re.fullmatch(r"\d+(-\d+)?", address):
+        address = "*:" + address
+    match = re.fullmatch(r"(\[[^\]]+\]|[^:]+)(?::(\d+)(?:-(\d+))?)?", address)
+    if not match:
+        raise ValueError(f"{listen.where}: invalid listen address")
+    host = "0.0.0.0" if match[1] == "*" else match[1].lower()
+    start = int(match[2] or 80)
+    end = int(match[3] or start)
+    if not 0 < start <= end <= 65535:
+        raise ValueError(f"{listen.where}: invalid port range")
+    for port in range(start, end + 1):
+        yield host, port, transport
+
+
+def bindings(context, stream):
     """Count distinct virtual sites on each socket before choosing hostnames."""
-    origins = {site: {} for site in http if site.name == "server"}
-    groups = {}
-    secure = set()
-    for site in origins:
+    sites = {site: SiteBindings() for site in context if site.name == "server"}
+    groups, defaults, secure = {}, {}, set()
+    for site in sites:
         names = [n for d in site.children if d.name == "server_name" for n in d.args if n]
         listens = [d for d in site.children if d.name == "listen"]
         ssl = first(site.children, "ssl")
-        for listen in listens or [Directive("listen", ["80"], site.where)]:
-            address = listen.argument()
-            if address.startswith("unix:"):
-                print(f"{listen.where}: unsupported HTTP binding", file=sys.stderr)
-                continue
-            match = re.fullmatch(r"(\[[^\]]+\]|[^:]+)(?::(\d+))?", address)
-            if not match:
-                raise ValueError(f"{listen.where}: invalid listen address")
-            host = match[1].lower()
-            port = int(address if address.isdigit() else match[2] or 80)
-            if address.isdigit() or host == "*":
-                host = "0.0.0.0"
-            key = host, port
-            groups.setdefault(key, {})[site] = names
-            if "ssl" in listen.args[1:] or (ssl and ssl.argument() == "on"):
-                secure.add(key)
+        if stream and not listens:
+            raise ValueError(f"{site.where}: missing stream listen")
+        for listen in listens or [Directive("listen", ["80"], site.source, site.line)]:
+            for key in sockets(listen, stream):
+                groups.setdefault(key, {})[site] = names
+                if "default_server" in listen.args or "default" in listen.args:
+                    defaults[key] = site
+                if "ssl" in listen.args or (ssl and ssl.argument() == "on"):
+                    secure.add(key)
 
-    for (host, port), sites in groups.items():
-        tls = (host, port) in secure
-        scheme = "https" if tls else "http"
-        suffix = "" if port == (443 if tls else 80) else f":{port}"
+    for key, members in groups.items():
+        host, port, transport = key
+        scheme = "https" if transport == "http" and key in secure else transport
+        suffix = "" if (scheme, port) in (("https", 443), ("http", 80)) else f":{port}"
         loopback = host in ("localhost", "[::1]") or re.fullmatch(r"127(?:\.\d+){3}", host)
-        for site, names in sites.items():
+        default = defaults.get(key, next(iter(members)))
+        for order, (site, names) in enumerate(members.items()):
             fallback = "0.0.0.0" if host == "[::]" else host
+            binding = sites[site]
+            binding.interfaces.add(fallback)
+            if port:
+                binding.ports.add((port, scheme))
+            shared = len(members) > 1
+            if shared:
+                binding.shared_names.update(names)
             if loopback and "localhost" in names:
                 fallback = "localhost"
-            for name in names if len(sites) > 1 and names else [fallback]:
-                origins[site][f"{scheme}://{name}{suffix}"] = None
-    return origins.items()
+            for name in names if shared and names else [fallback]:
+                special = name.startswith(("~", ".")) or "*" in name or name == "_"
+                authority = fallback if special else name
+                origin = f"{scheme}://{authority}{suffix}" if port else host
+                meta = dict(scheme=scheme, port=port, interface=host, host=authority,
+                            serverName=names[0] if names else fallback)
+                if shared:
+                    meta.update(virtual=name, defaultServer=site is default, siteOrder=order)
+                binding.origins[(origin, name)] = meta
+    return sites.items()
 
 
 @dataclass(eq=False)
@@ -171,10 +220,11 @@ class Location:
     modifier: str
     internal: bool
     directory: Directive
+    parent: object = None
     children: list = field(default_factory=list)
 
 
-def locations(block, inherited_root, hidden=False):
+def locations(block, inherited_root, hidden=False, parent=None):
     result = []
     for d in block:
         if d.name != "location":
@@ -183,8 +233,9 @@ def locations(block, inherited_root, hidden=False):
         modifier = d.args[0] if len(d.args) > 1 else ""
         internal = hidden or uri.startswith("@") or first(d.children, "internal") is not None
         directory = first(d.children, "alias") or first(d.children, "root") or inherited_root
-        nested = locations(d.children, directory, internal)
-        result.append(Location(d, uri, modifier, internal, directory, nested))
+        loc = Location(d, uri, modifier, internal, directory, parent)
+        loc.children = locations(d.children, directory, internal, loc)
+        result.append(loc)
     return result
 
 
@@ -210,11 +261,8 @@ def lookup(level, uri):
             return nested or prefix
     for loc in level:
         if loc.modifier in ("~", "~*"):
-            try:
-                if re.search(loc.uri, uri, re.I if loc.modifier == "~*" else 0):
-                    return loc
-            except re.error:
-                print(f"{loc.directive.where}: unsupported location expression", file=sys.stderr)
+            if regex(loc.uri, uri, loc.modifier == "~*"):
+                return loc
     return prefix
 
 
@@ -230,93 +278,417 @@ def file_path(loc, name):
     return normalized + "/" if raw.endswith("/") and normalized != "/" else normalized
 
 
-def exits(loc, level, inherited_try):
-    directives = [item for d in loc.directive.children
-                  for item in (d.children if d.name == "if" else [d])]
-    passes = [d for d in directives if d.name == "proxy_pass"]
-    for d in passes:
-        url = re.split(r"[?#]", d.argument(), maxsplit=1)[0]
-        yield re.sub(r"^(https?://)[^/]*@", r"\1", url, flags=re.I)
-    tries = first(directives, "try_files") or inherited_try
-    if loc.directory and (not passes or tries or loc.directory in directives):
-        yield loc.directory.argument()
-    if not tries:
-        return
-    for name in tries.args[:-1]:
-        if name in (".", "./"):
-            continue
-        if loc.directory and name.rstrip("/") in ("$uri", "${uri}"):
-            continue
-        yield file_path(loc, name)
-
-    # Only the last argument can transfer control to another location.
-    target = tries.argument(-1).split("?", 1)[0]
-    if not target or re.fullmatch(r"=\d+", target):
-        return
-    destination = lookup(level, target) if "$" not in target else None
-    if not destination:
-        print(f"{tries.where}: unresolved try_files redirect", file=sys.stderr)
-        return
-    if target.startswith("/") and destination.directory and not first(destination.directive.children, "proxy_pass"):
-        yield file_path(destination, target)
-    yield destination
+VARIABLE = re.compile(r"\$(?:\{(\w+)\}|(\w+))")
+PASSES = {"proxy_pass", "fastcgi_pass", "grpc_pass", "uwsgi_pass", "scgi_pass", "memcached_pass"}
 
 
-def destinations(start, links):
-    visited = set()
-    current = start
-    while current:
-        if current in visited:
-            print(f"{start.directive.where}: internal redirect cycle", file=sys.stderr)
-            break
-        visited.add(current)
-        current_links = links[current]
-        current = None
-        for item in current_links:
-            if isinstance(item, Location):
-                current = item
+def regex(pattern, value, insensitive=False):
+    pattern = re.sub(r"\(\?<([a-zA-Z_]\w*)>", r"(?P<\1>", pattern)
+    try:
+        return re.search(pattern, value, re.I if insensitive else 0)
+    except re.error:
+        print("Unsupported nginx regular expression", file=sys.stderr)
+        return None
+
+
+def captures(match):
+    return {**dict(enumerate(match.groups(""), 1)), **match.groupdict("")}
+
+
+def select_table(table, value):
+    entries = [d for d in table.children if d.args and d.name not in ("proxy", "delete")]
+    if VARIABLE.search(value):
+        return [(d.argument(), {}) for d in entries]
+    fallback = first(entries, "default")
+    if table.name == "geo":
+        best = -1
+        try:
+            ip = ipaddress.ip_address(value)
+        except ValueError:
+            return [(d.argument(), {}) for d in entries]
+        for entry in entries:
+            if entry.name == "default":
+                continue
+            if "-" in entry.name:
+                start, end = entry.name.split("-", 1)
+                if ipaddress.ip_address(start) <= ip <= ipaddress.ip_address(end):
+                    return [(entry.argument(), {})]
             else:
-                yield item
+                network = ipaddress.ip_network(entry.name, strict=False)
+                if ip in network and network.prefixlen > best:
+                    best, fallback = network.prefixlen, entry
+    else:
+        wildcards = []
+        hostnames = first(table.children, "hostnames")
+        for entry in entries:
+            key = entry.name.lower()
+            if key == "default":
+                continue
+            if key == value.lower():
+                return [(entry.argument(), {})]
+            if hostnames and key.startswith(("*.", ".")):
+                if value.lower().endswith(key.lstrip("*")) or key == "." + value.lower():
+                    wildcards.append((2, len(key), entry.argument()))
+            if hostnames and key.endswith(".*") and value.lower().startswith(key[:-1]):
+                wildcards.append((1, len(key), entry.argument()))
+        if wildcards:
+            return [(max(wildcards)[2], {})]
+        for entry in entries:
+            if entry.name.startswith("~"):
+                match = regex(entry.name.lstrip("~*"), value, entry.name.startswith("~*"))
+                if match:
+                    return [(entry.argument(), captures(match))]
+    return [(fallback.argument() if fallback else "", {})]
 
 
-def report(config, server, node_name):
+def expand(text, env, stack=()):
+    """Expand alternatives lazily. Keep request-only and cyclic references symbolic."""
+    match = VARIABLE.search(text)
+    if not match:
+        return [text]
+    name = match[1] or match[2]
+    key = int(name) if name.isdigit() else name
+    value = env.get(key)
+    options = [match[0]]
+    if value is not None and key not in stack:
+        if isinstance(value, Directive):
+            source = value.argument() if value.name == "map" or len(value.args) > 1 else "$remote_addr"
+            options = []
+            for item in expand(source, env, stack + (key,)):
+                for template, groups in select_table(value, item):
+                    options.extend(expand(template, {**env, **groups}, stack + (key,)))
+        elif isinstance(value, list):
+            options = value
+        else:
+            options = expand(value, env, stack + (key,))
+    result = {}
+    for option in dict.fromkeys(options):
+        # The same variable must take the same value throughout one expression.
+        for rest in expand(text[match.end():], {**env, key: [option]}, stack):
+            result[text[:match.start()] + option + rest] = None
+            if len(result) > 1024:
+                raise ValueError("Too many variable combinations in one expression")
+    return list(result)
+
+
+def condition(d, env):
+    text = " ".join(d.args).strip()
+    if text.startswith("(") and text.endswith(")"):
+        text = text[1:-1].strip()
+    parts = text.split(None, 2)
+    if not parts or parts[0].startswith(("-", "!-")):
+        return None
+    values = expand(parts[0], env)
+    if len(values) != 1 or VARIABLE.search(values[0]):
+        return None
+    left = values[0]
+    if len(parts) == 1:
+        return left not in ("", "0")
+    if len(parts) != 3:
+        return None
+    op = parts[1]
+    right = expand(parts[2], env)
+    if len(right) != 1 or VARIABLE.search(right[0]):
+        return None
+    if op in ("=", "!="):
+        return (left == right[0]) == (op == "=")
+    if op in ("~", "~*", "!~", "!~*"):
+        match = regex(right[0], left, "*" in op)
+        if match:
+            env.update(captures(match))
+        return bool(match) != op.startswith("!")
+    return None
+
+
+def evaluate(block, env):
+    """Apply ordered assignments and retain possible branches of unknown conditions."""
+    for d in block:
+        if d.name == "set":
+            env[d.argument().lstrip("$")] = expand(d.argument(1), env)
+        elif d.name == "if":
+            branch = env.copy()
+            active = condition(d, branch)
+            if active is False:
+                continue
+            yield from evaluate(d.children, branch)
+            for key, value in branch.items():
+                if value != env.get(key):
+                    if active is None and isinstance(value, list):
+                        value = list(dict.fromkeys(expand("$" + str(key), env) + value))
+                    env[key] = value
+            if active and first(d.children, "return"):
+                return
+        else:
+            yield d, env.copy()
+            if d.name == "return":
+                return
+
+
+def upstream_groups(context):
+    pools = {}
+    for block in context:
+        if block.name == "upstream":
+            pools[block.argument().lower()] = [
+                d for d in block.children if d.name == "server" and "down" not in d.args[1:]
+            ]
+    return pools
+
+
+def endpoints(d, value, pools, uri, stream_scheme):
+    if value.startswith("unix:"):
+        yield value, d.source
+        return
+    if "://" not in value:
+        if d.name == "proxy_pass" and not stream_scheme:
+            yield value, d.source
+            return
+        scheme = stream_scheme or d.name.removesuffix("_pass")
+        value = scheme + "://" + value
+    scheme, location = value.split("://", 1)
+    if location.startswith("unix:"):
+        socket, separator, path = location[5:].partition(":/")
+        suffix = "/" + path if separator else uri if d.name == "proxy_pass" else ""
+        yield "unix:" + socket + (":" + suffix if suffix else ""), d.source
+        return
+    host, slash, suffix = location.partition("/")
+    host = host.rsplit("@", 1)[-1]
+    path = slash + suffix
+    if not path and d.name == "proxy_pass" and not stream_scheme:
+        path = uri
+    if host.lower() not in pools:
+        yield f"{scheme}://{host}{path}", d.source
+        return
+    for member in pools[host.lower()]:
+        address = member.argument()
+        if address.startswith("unix:"):
+            yield address + (":" + path if path else ""), member.source
+        else:
+            yield f"{scheme}://{address}{path}", member.source
+
+
+def inherited(block, parents, name):
+    for scope in [block, *parents]:
+        values = [d for d in scope if d.name == name]
+        if values:
+            return values
+    return []
+
+
+def destinations(loc, level, parents, env, pools, uri, stream="", visited=()):
+    if loc in visited or len(visited) >= 10:
+        print(f"{loc.directive.where}: internal redirect cycle or limit", file=sys.stderr)
+        return
+    env = dict(env, uri=uri)
+    block = loc.directive.children
+    if loc.directory:
+        env["document_root"] = loc.directory.argument()
+    if loc.modifier in ("~", "~*") and uri:
+        match = regex(loc.uri, uri, loc.modifier == "~*")
+        if match:
+            env.update(captures(match))
+    ancestors = []
+    parent = loc.parent
+    while parent:
+        ancestors.append(parent.directive.children)
+        parent = parent.parent
+    for ancestor in reversed(ancestors):
+        list(evaluate([d for d in ancestor if d.name == "set"], env))
+    parents = ancestors + parents
+    extra = []
+    if not stream:
+        for name in ("error_page", "auth_request", "mirror", "index", "try_files"):
+            if not first(block, name):
+                extra.extend(inherited(block, parents, name))
+    items = []
+    if not visited and block is not parents[-2]:
+        server_rules = [d for d in parents[-2] if d.name in ("set", "if", "return", "rewrite")]
+        items.extend(evaluate(server_rules, env))
+    if not any(d.name == "return" for d in items):
+        items.extend(evaluate(block, env))
+    items.extend((d, env) for d in extra)
+    # The response may come from any active upstream member. Its actual IP
+    # is unavailable without a request, so retain the configured addresses.
+    upstreams = {}
+    if any(d.name == "error_page" for d, _ in items):
+        for d, scope in items:
+            if d.name not in PASSES:
+                continue
+            for value in expand(d.argument().split("?", 1)[0], scope):
+                if VARIABLE.search(value) or not value or value == "off":
+                    continue
+                for endpoint, _ in endpoints(d, value, pools, uri, stream):
+                    peer = endpoint.split("://", 1)[1].split("/", 1)[0] if "://" in endpoint else endpoint
+                    upstreams[peer] = None
+    if loc.directory and (not any(d.name in PASSES for d, _ in items)
+                          or first(block, "try_files") or loc.directory in block):
+        for base in expand(loc.directory.argument(), env):
+            yield base, loc.directory.source
+
+    for d, scope in items:
+        scope = dict(scope, uri=uri)
+        if d.name == "error_page" and upstreams:
+            scope["upstream_addr"] = list(upstreams)
+        if d.name in PASSES:
+            for value in expand(d.argument().split("?", 1)[0], scope):
+                if value and value != "off":
+                    yield from endpoints(d, re.split(r"[?#]", value)[0], pools, uri, stream)
+            continue
+        if stream:
+            continue
+        if d.name == "try_files":
+            for name in d.args[:-1]:
+                if name in (".", "./") or (loc.directory and name.rstrip("/") in ("$uri", "${uri}")):
+                    continue
+                for path in expand(file_path(loc, name), scope):
+                    yield path, d.source
+            redirects = [d.argument(-1)]
+        elif d.name in ("error_page", "auth_request", "mirror"):
+            redirects = [d.argument(-1)]
+        elif d.name == "index" and uri.endswith("/"):
+            redirects = d.args
+        elif d.name == "return" and (d.argument() in ("301", "302", "303", "307", "308")
+                                     or d.argument().startswith(("http://", "https://", "$"))):
+            redirects = [d.argument(-1)]
+        elif d.name == "rewrite":
+            match = regex(d.argument(), uri)
+            if not match:
+                continue
+            scope = {**scope, **captures(match)}
+            redirects = [d.argument(1)]
+        else:
+            continue
+        for raw in redirects:
+            if raw == "off" or re.fullmatch(r"=\d+", raw):
+                continue
+            for target in expand(raw.split("?", 1)[0], scope):
+                if target.startswith(("http://", "https://")):
+                    yield re.sub(r"^(https?://)[^/]*@", r"\1", target), d.source
+                    continue
+                if d.name == "index" and not target.startswith("/"):
+                    target = uri + target
+                if d.name == "rewrite" and "break" in d.args[2:]:
+                    uri = target
+                    continue
+                if d.name == "return" and target.startswith("/"):
+                    yield scope["origin"] + target, d.source
+                    continue
+                dest = lookup(level, target) if "$" not in target else None
+                if not dest:
+                    if target.startswith("/") and d.name == "error_page" and loc.directory:
+                        for path in expand(file_path(loc, target), scope):
+                            yield path, d.source
+                    else:
+                        print(f"{d.where}: unresolved {d.name} redirect", file=sys.stderr)
+                    continue
+                if target.startswith("/") and dest.directory and not any(
+                        item.name in PASSES for item in dest.directive.children):
+                    for path in expand(file_path(dest, target), scope):
+                        yield path, d.source
+                if dest is loc and d.name == "index":
+                    continue
+                next_uri = uri if target.startswith("@") else target
+                yield from destinations(dest, level, parents[-2:], scope, pools, next_uri,
+                                        visited=visited + (loc,))
+        if d.name == "rewrite" and ("last" in d.args[2:] or d.argument(1).startswith(("http://", "https://"))):
+            break
+
+
+def unique_name(label, used):
+    name = label
+    number = 1
+    while name in used:
+        number += 1
+        name = f"{label} #{number}"
+    used.add(name)
+    return name
+
+
+def site_report(server, node_name, http, site, binding, stream, pools):
     rows = []
-    connectors = set()
-    routes = set()
+    client_sources = {}
+    routes = []
+    names = set()
 
-    def add(record, **fields):
-        rows.append(dict(record=record, server=server, nodeName=node_name, **fields, source="nginx"))
+    def add(record, source, **fields):
+        rows.append(dict(record=record, server=server, nodeName=node_name, **fields, source=source))
 
-    def connector(role, address, modifier=""):
-        label = "Listen" if role == "listener" else "Target"
-        name = " ".join(filter(None, (label, modifier, address)))
-        if name not in connectors:
-            connectors.add(name)
-            add("connector", name=name, role=role, direction="dual", address=address)
+    def connector(label, role, address, source, **fields):
+        name = unique_name(label, names)
+        add("connector", source, name=name, role=role, direction="dual", address=address, **fields)
         return name
 
-    add("node", type="service")
-    contexts = [d.children for d in config if d.name == "http"]
+    add("node", site.source, type="service")
+    base = first(site.children, "root") or first(http, "root")
+    level = locations(site.children, base)
+    if stream or not level:
+        level = [Location(site, "" if stream else "/", "", False, None if stream else base)]
+    elif any(d.name in ("return", "rewrite", "try_files") for d in site.children) and not lookup(level, "/"):
+        level.append(Location(site, "/", "", False, base))
+    schemes = Counter(meta["scheme"] for meta in binding.origins.values())
+    tables = {d.argument(-1).lstrip("$"): d for d in http if d.name in ("map", "geo")}
+    for order, loc in enumerate(walk(level)):
+        if loc.internal:
+            continue
+        label = " ".join(filter(None, (loc.modifier, loc.uri)))
+        for (origin, virtual), meta in binding.origins.items():
+            scheme = meta["scheme"]
+            prefix = origin if schemes[scheme] > 1 else scheme
+            listener = f"{prefix} {label}" if len(binding.origins) > 1 else label
+            if virtual.startswith(("~", ".", "*")):
+                listener = virtual + " " + label
+            pattern = loc.modifier in ("~", "~*")
+            uri = "" if pattern else loc.uri
+            info = dict(meta, modifier=loc.modifier, path=loc.uri, order=order)
+            address = origin + (":" if origin.startswith("unix:") and uri else "") + uri
+            entrance = connector(listener.strip() or origin, "listener", address,
+                                 loc.directive.source, nginx=info)
+            host = meta["host"]
+            if "virtual" not in meta and first(site.children, "server_name"):
+                host = meta["serverName"]
+            known_host = host if not host.startswith(("~", ".", "*")) and host != "_" else "$host"
+            env = dict(tables, host=known_host, http_host=known_host, server_name=meta["serverName"],
+                       server_addr=meta["interface"], server_port=str(meta["port"]),
+                       scheme=scheme, protocol=scheme.upper(), hostname=server or "$hostname",
+                       https="on" if scheme == "https" else "", origin=origin,
+                       uri=uri, request_uri=uri or "$request_uri")
+            targets = {}
+            for address, source in destinations(loc, level, [site.children, http], env, pools, uri,
+                                                scheme if stream else ""):
+                if VARIABLE.search(address):
+                    print(f"{loc.directive.where}: unresolved variable in destination", file=sys.stderr)
+                if address:
+                    targets.setdefault(address, source)
+            for address, source in targets.items():
+                client_sources.setdefault(address, source)
+                routes.append((entrance, address, loc.directive.source))
+
+    # Reserve every listener first and compare distinct destinations across the site.
+    labels = {address: re.sub(r"^https?://", "", address, flags=re.I)
+              for address in client_sources}
+    counts = Counter(labels.values())
+    clients = {}
+    for address, label in labels.items():
+        if counts[label] > 1:
+            label = address
+        if label in names:
+            label = "→ " + label
+        clients[address] = connector(label, "client", address, client_sources[address])
+    for entrance, address, source in routes:
+        add("proxy", source, **{"from": entrance, "to": clients[address]})
+    return rows
+
+
+def report(config, server, prefix):
+    rows = []
+    names = set()
+    contexts = [(d.children, d.name == "stream") for d in config if d.name in ("http", "stream")]
     if first(config, "server"):
-        contexts.append(config)
-    for http in contexts:
-        for site, origins in bindings(http):
-            base = first(site.children, "root") or first(http, "root")
-            level = locations(site.children, base)
-            inherited_try = first(site.children, "try_files")
-            links = {loc: list(exits(loc, level, inherited_try)) for loc in walk(level)}
-            for loc in links:
-                if loc.internal:
-                    continue
-                targets = dict.fromkeys(destinations(loc, links))
-                for origin in origins:
-                    uri = loc.uri if loc.uri.startswith("/") else "/" + loc.uri
-                    entrance = connector("listener", origin + uri, loc.modifier)
-                    for address in targets:
-                        target = connector("client", address)
-                        if (entrance, target) not in routes:
-                            add("proxy", **{"from": entrance, "to": target})
-                            routes.add((entrance, target))
+        contexts.append((config, False))
+    for http, stream in contexts:
+        pools = upstream_groups(http)
+        for site, binding in bindings(http, stream):
+            name = unique_name(binding.node_name(prefix), names)
+            rows.extend(site_report(server, name, http, site, binding, stream, pools))
     return rows
 
 
